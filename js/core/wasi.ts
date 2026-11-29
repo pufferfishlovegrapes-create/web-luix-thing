@@ -22,6 +22,7 @@
 // Once the kernel has exited (Kernel.result is set, e.g. by Kernel.stop()),
 // the suspending imports park it for good instead of letting it run on.
 
+import { monotonicSampleNs, readMonotonicNs } from "./clock.ts";
 import type { Kernel } from "./kernel.ts";
 
 export const ERRNO = {
@@ -207,9 +208,16 @@ export class WasiHost {
 		this.u8Cache = null;
 	}
 
+	/** Sample CPU 0 for the kernel's monotonic clock. */
+	monotonicSampleNs(): number {
+		this.k.poller?.poll();
+		return monotonicSampleNs(performance.now(), this.monoOffset);
+	}
+
 	/** The guest's monotonic clock (ms). */
 	monotonicMs(): number {
-		return performance.now() + this.monoOffset;
+		const clock = this.k.clock;
+		return clock ? readMonotonicNs(clock, 0, performance.now()) / 1e6 : performance.now() + this.monoOffset;
 	}
 
 	clockNs(id: number): bigint {
@@ -364,7 +372,7 @@ export class WasiHost {
 				return ERRNO.SUCCESS;
 			},
 
-			// Hot: the kernel's clocksource (every guest clock_gettime, no vDSO).
+			// Clocksource for kernels that use the WASI path.
 			// The monotonic value is written as two u32 halves, without a
 			// BigInt (exact below 2^53 ns, 104 days of uptime). Process and
 			// thread CPU time are monotonic: the kernel is the only thread.
@@ -378,7 +386,9 @@ export class WasiHost {
 				// Worker mode's shared transport looks for input and frame requests here.
 				const p = k.poller;
 				if (p !== null) p.poll();
-				const ns = Math.round((performance.now() + w.monoOffset) * 1e6);
+				const ns = k.clock
+					? readMonotonicNs(k.clock, 0, performance.now())
+					: Math.round((performance.now() + w.monoOffset) * 1e6);
 				dv.setUint32(time, ns >>> 0, true);
 				dv.setUint32(time + 4, Math.floor(ns / 4294967296), true);
 				return ERRNO.SUCCESS;
