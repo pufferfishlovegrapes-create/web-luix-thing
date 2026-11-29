@@ -78,7 +78,7 @@ overlayfs, behaves as it does on a server, because it runs the same code.
   [AF_VSOCK](#talk-over-vsock), and [shared memory](#share-memory) with the
   host.
 - **aarch64 user space**: ARMv8.0-A with FP and AdvSIMD plus the AES,
-  PMULL, SHA1, SHA2, SHA512, SHA3, CRC32 and LSE atomics extensions, so
+  PMULL, SHA1, SHA2, SHA512, SHA3, JSCVT, CRC32 and LSE atomics extensions, so
   distribution binaries and
   OpenSSL's hardware AES, GHASH and SHA paths run unchanged. aarch64 is a
   first-class port of
