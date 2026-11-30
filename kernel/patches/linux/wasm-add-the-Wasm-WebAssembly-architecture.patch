@@ -166,7 +166,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  arch/wasm/Kbuild                         |    1 +
  arch/wasm/Kconfig                        |  119 +++
  arch/wasm/Kconfig.debug                  |    1 +
- arch/wasm/Makefile                       |   46 +
+ arch/wasm/Makefile                       |   64 ++
  arch/wasm/include/asm/Kbuild             |   11 +
  arch/wasm/include/asm/asm.h              |   44 +
  arch/wasm/include/asm/atomic.h           |   77 ++
@@ -254,7 +254,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  arch/wasm/kernel/syscall_table.c         |   24 +
  arch/wasm/kernel/time.c                  |  124 +++
  arch/wasm/kernel/traps.c                 |  258 +++++
- arch/wasm/kernel/vmlinux.lds.S           |   89 ++
+ arch/wasm/kernel/vmlinux.lds.S           |  106 ++
  arch/wasm/kernel/wait.c                  |  268 +++++
  arch/wasm/kernel/wasi.c                  |  382 +++++++
  arch/wasm/lib/Makefile                   |    4 +
@@ -269,7 +269,7 @@ Signed-off-by: Pooya Parsa <pooya@pi0.io>
  drivers/tty/hvc/Makefile                 |    1 +
  drivers/tty/hvc/hvc_wasm.c               |  174 ++++
  scripts/Makefile.clang                   |    1 +
- 106 files changed, 10408 insertions(+)
+ 106 files changed, 10443 insertions(+)
  create mode 100644 arch/wasm/Kbuild
  create mode 100644 arch/wasm/Kconfig
  create mode 100644 arch/wasm/Kconfig.debug
@@ -514,7 +514,7 @@ diff --git a/arch/wasm/Makefile b/arch/wasm/Makefile
 new file mode 100644
 --- /dev/null
 +++ b/arch/wasm/Makefile
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,64 @@
 +# SPDX-License-Identifier: GPL-2.0-only
 +
 +KBUILD_DEFCONFIG := kw_defconfig
@@ -547,6 +547,24 @@ new file mode 100644
 +KCFLAGS += -matomics -mbulk-memory
 +KAFLAGS += -matomics -mbulk-memory
 +endif
++
++# The module exports only what the host reads (unkernel's js/core): the
++# entry points and the function table, which kwemu's JIT fills, and the
++# addresses of wasm_host_irqs, linux_banner, _end and kw_prof. The rest
++# depends on the build: the other CPUs' entry points (SMP), the flag that
++# guards the data segments of a shared memory, and the counters of a kwemu
++# built with stats. kw_abi_version is for the build tools, which read the
++# number it returns from the module.
++LDFLAGS_vmlinux += --export-table
++LDFLAGS_vmlinux += --export=_start --export=ret_from_fork --export=kw_resume
++LDFLAGS_vmlinux += --export=wasm_host_irqs --export=linux_banner
++LDFLAGS_vmlinux += --export=_end --export=kw_prof
++LDFLAGS_vmlinux += --export-if-defined=kw_secondary_entry
++LDFLAGS_vmlinux += --export-if-defined=kw_secondary_resume
++LDFLAGS_vmlinux += --export-if-defined=__wasm_init_memory_flag
++LDFLAGS_vmlinux += --export-if-defined=kw_abi_version
++LDFLAGS_vmlinux += --export-if-defined=kw_debug_stats
++LDFLAGS_vmlinux += --export-if-defined=kw_debug_cpu_of_jit_buf
 +
 +core-y += arch/wasm/kernel/
 +core-y += arch/wasm/mm/
@@ -9404,7 +9422,7 @@ diff --git a/arch/wasm/kernel/vmlinux.lds.S b/arch/wasm/kernel/vmlinux.lds.S
 new file mode 100644
 --- /dev/null
 +++ b/arch/wasm/kernel/vmlinux.lds.S
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,106 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +
 +#include <asm/asm-offsets.h>
@@ -9426,6 +9444,23 @@ new file mode 100644
 +	.builtin_fw : AT(ADDR(.builtin_fw) - LOAD_OFFSET) {		\
 +		BOUNDED_SECTION_PRE_LABEL(.builtin_fw, _builtin_fw, __start, __end) \
 +	}
++
++/*
++ * wasm-ld defines a symbol of the script only if an object refers to it or
++ * the module exports it, and an expression of the script can then not use
++ * one that is neither: nothing refers to __start_init_stack, so the end of
++ * the initial stack is taken from init_stack, which head.S uses. Otherwise
++ * identical to the code in asm-generic/vmlinux.lds.h.
++ */
++#undef INIT_TASK_DATA
++#define INIT_TASK_DATA(align)						\
++	. = ALIGN(align);						\
++	__start_init_stack = .;						\
++	init_thread_union = .;						\
++	init_stack = .;							\
++	KEEP(*(.data..init_thread_info))				\
++	. = init_stack + THREAD_SIZE;					\
++	__end_init_stack = .;
 +
 +/*
 + * Linker scripts in wasm-ld currently does not support alignment sorting.

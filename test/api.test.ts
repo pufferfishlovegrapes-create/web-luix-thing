@@ -65,6 +65,9 @@ const kernelHasShm = kernelImports.some((i) => i.name === "wasm_driver_shm_init"
 const kernelHasJit = kernelImports.some((i) => i.name === "kw_host_jit_caps");
 /** Does the bundle carry the SMP kernel (its patch; kernel.md, Two kernels)? */
 const hasSmpPatch = WebAssembly.Module.customSections(kernelModule, "unkernel.kernel.smp.kwpatch").length > 0;
+/** The capture tests' guest programs (guest/src/test/kwrec.c, kwcap.c), or a reason to skip them: a release bundle (KW_RELEASE=1, the release's package test) has them only in base-test.cpio. */
+const bundleInitrd = Buffer.from(bundledBoot(kernelModule).initrd ?? []);
+const noCaptureTools = !(bundleInitrd.includes("usr/bin/kwrec") && bundleInitrd.includes("usr/bin/kwcap")) && "the bundle's initramfs has no kwrec and kwcap (a release build)";
 
 type BootOptions = NonNullable<Parameters<typeof createKernel>[0]>;
 // A failed assertion must not leave a kernel running (it would keep the test process alive).
@@ -115,6 +118,14 @@ function screen(vm: Instance) {
 		}
 	};
 	return { s, waitFor };
+}
+/** Waits until a device callback has recorded `ev` (anywhere in `events`: a slow host's later events do not hide it). */
+async function waitEvent(events: string[], ev: string, ms = 60000) {
+	const end = Date.now() + ms;
+	while (!events.includes(ev)) {
+		if (Date.now() > end) throw new Error(`timeout waiting for ${JSON.stringify(ev)}; events: ${JSON.stringify(events)}`);
+		await new Promise((r) => setTimeout(r, 20));
+	}
 }
 
 describe("api", { concurrency: CONCURRENCY }, () => {
@@ -468,7 +479,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		const st = vm.stats().soundIn; // in a worker: its last report, at the exit
 		assert.ok(st && st.opens === 2 && st.starts === 2 && st.frames >= 12000 + 4000, JSON.stringify(st));
 	};
-	for (const { worker, shared, name } of TRANSPORTS) test(`sound in: a guest records the source's samples through ALSA hw:0,0 and /dev/dsp (read(), ${name})`, async (t) => {
+	for (const { worker, shared, name } of TRANSPORTS) test(`sound in: a guest records the source's samples through ALSA hw:0,0 and /dev/dsp (read(), ${name})`, { skip: noCaptureTools }, async (t) => {
 		const events: string[] = [];
 		let pos = 0;
 		await captureRoundTrip(t, {
@@ -485,7 +496,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 			},
 		}, events, !worker);
 	});
-	for (const { worker, name } of MODES) test(`sound in: a producer on its own clock writes the capture ring (onRing, ${name})`, async (t) => {
+	for (const { worker, name } of MODES) test(`sound in: a producer on its own clock writes the capture ring (onRing, ${name})`, { skip: noCaptureTools }, async (t) => {
 		const events: string[] = [];
 		let producer: Worker | undefined, started: Promise<unknown> | undefined;
 		// What a microphone's worklet does, on a thread of its own as an AudioWorklet is (so the load of this
@@ -567,7 +578,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		// ones skip, never rush), so only the first frame's lateness shortens the span, by less than an interval.
 		assert.ok(frames.at(-1)!.ms >= (frames.at(-1)!.seq - frames[0]!.seq - 1) * 1000 / fps * 0.95, `${frames.at(-1)!.ms} ms for ${count} frames at ${fps} fps`);
 	};
-	for (const { worker, shared, name } of TRANSPORTS) test(`camera: a guest captures the source's frames through V4L2 /dev/video0, I420, NV12 and YUYV (${name})`, async (t) => {
+	for (const { worker, shared, name } of TRANSPORTS) test(`camera: a guest captures the source's frames through V4L2 /dev/video0, I420, NV12 and YUYV (${name})`, { skip: noCaptureTools }, async (t) => {
 		const made = new Map<string, number>();
 		const streams: string[] = [];
 		const src = sdk.patternSource((n, frame) => made.set(fnv1a(frame), n));
@@ -598,7 +609,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		assert.ok(st && st.starts === 4 && st.stops === 4 && st.frames >= 31 && (worker || st.blackFrames === 0), JSON.stringify(st));
 		assert.deepEqual(vm.camera, { format: null });
 	});
-	test("camera: without a picture the guest gets black frames at its rate; without the option no /dev/video0", async (t) => {
+	test("camera: without a picture the guest gets black frames at its rate; without the option no /dev/video0", { skip: noCaptureTools }, async (t) => {
 		const vm = await boot(t, { log: () => {}, disks: [], camera: true });
 		const r = await vm.exec("sh", ["-c", "kwcap nv12 320 240 10 5"], { timeout: 120000 });
 		assert.equal(r.exitCode, 0, r.stdout + r.stderr);
@@ -664,7 +675,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		});
 		return { ns, gaps, keys: cs.flatMap((c, i) => (c.key ? [i] : [])), cs };
 	};
-	for (const { worker, shared, name } of TRANSPORTS) test(`camera: H.264 the source encodes reaches the guest chunk for chunk, in order and once, key frames where the controls say; a guest that stops taking it loses chunks only up to a key frame (${name})`, async (t) => {
+	for (const { worker, shared, name } of TRANSPORTS) test(`camera: H.264 the source encodes reaches the guest chunk for chunk, in order and once, key frames where the controls say; a guest that stops taking it loses chunks only up to a key frame (${name})`, { skip: noCaptureTools }, async (t) => {
 		const made: Made = new Map(), streams: string[] = [];
 		const vm = await boot(t, { log: () => {}, disks: [], worker, shared, camera: h264Source(made, streams) });
 		const run = async (cmd: string) => {
@@ -2242,7 +2253,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		assert.equal((await vm2.exited).code, 0);
 	});
 
-	test("snapshot() while a guest records: the restored capture stream is replayed to the source and the recording goes on", async (t) => {
+	test("snapshot() while a guest records: the restored capture stream is replayed to the source and the recording goes on", { skip: noCaptureTools }, async (t) => {
 		const opts = (events: string[]) => {
 			let pos = 0;
 			return {
@@ -2258,7 +2269,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		const a = screen(vm);
 		await a.waitFor(PROMPT);
 		vm.write("kwrec 8000 1 s16 24000 /tmp/c.raw; echo recorded\n"); // 3 s
-		while (ev1.at(-1) !== "start") await new Promise((r) => setTimeout(r, 20));
+		await waitEvent(ev1, "start");
 		await new Promise((r) => setTimeout(r, 300));
 		const snap = sdk.decodeSnapshot(sdk.encodeSnapshot(await vm.snapshot({ stop: true })));
 		assert.ok(snap.devices.soundIn?.state.playing && snap.devices.soundIn.state.format?.rate === 8000, JSON.stringify(snap.devices));
@@ -2277,7 +2288,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		assert.equal((await vm2.exited).code, 0);
 	});
 
-	test("snapshot() while a guest streams the camera: the stream is replayed to the new source and the capture goes on", async (t) => {
+	test("snapshot() while a guest streams the camera: the stream is replayed to the new source and the capture goes on", { skip: noCaptureTools }, async (t) => {
 		const opts = (streams: string[], made: Map<string, number>) => {
 			const src = sdk.patternSource((n, frame) => made.set(fnv1a(frame), n));
 			return {
@@ -2290,7 +2301,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		const a = screen(vm);
 		await a.waitFor(PROMPT);
 		vm.write("kwcap yuyv 320 240 10 30 > /tmp/k.txt; tail -1 /tmp/k.txt; echo captured\n"); // 3 s
-		while (s1.at(-1) !== "YUYV 320x240 10") await new Promise((r) => setTimeout(r, 20));
+		await waitEvent(s1, "YUYV 320x240 10");
 		await new Promise((r) => setTimeout(r, 500));
 		const snap = sdk.decodeSnapshot(sdk.encodeSnapshot(await vm.snapshot({ stop: true })));
 		assert.deepEqual(snap.devices.camera, { format: { pixelFormat: "YUYV", width: 320, height: 240, fps: 10, bytes: 153600 } });
@@ -2310,7 +2321,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		assert.equal((await vm2.exited).code, 0);
 	});
 
-	for (const { worker, shared, name } of TRANSPORTS) test(`snapshot() while a guest streams H.264: the new source's stream goes on at a key frame (${name})`, async (t) => {
+	for (const { worker, shared, name } of TRANSPORTS) test(`snapshot() while a guest streams H.264: the new source's stream goes on at a key frame (${name})`, { skip: noCaptureTools }, async (t) => {
 		const opts = (made: Made, streams: string[], h264 = true, start = 0) => ({
 			log: () => {}, vsock: false, disks: [], worker, shared,
 			camera: h264 ? h264Source(made, streams, start) : { read: () => false },
@@ -2320,7 +2331,7 @@ describe("api", { concurrency: CONCURRENCY }, () => {
 		const a = screen(vm);
 		await a.waitFor(PROMPT);
 		vm.write("kwcap h264 320 240 10 30 > /tmp/k.txt 2>&1; echo captured\n"); // 3 s
-		while (s1.at(-1) !== "H264 320x240 10 76800 10") await new Promise((r) => setTimeout(r, 20));
+		await waitEvent(s1, "H264 320x240 10 76800 10");
 		await new Promise((r) => setTimeout(r, 1200));
 		const snap = sdk.decodeSnapshot(sdk.encodeSnapshot(await vm.snapshot({ stop: true })));
 		assert.deepEqual(snap.devices.camera, { format: { pixelFormat: "H264", width: 320, height: 240, fps: 10, bytes: 115200, bitrate: 76800, keyInterval: 10 }, compressed: ["H264"] });
