@@ -843,8 +843,10 @@ pages and, when it stops, the clean file cache left out: the idle base
 shell in a 2 GiB guest saved to 46 MiB on 2026-11-30) plus a few host values. `snapshot()` alone lets
 the machine run on, `{ stop: true }` stops it, and `{ commit }` stops it only
 once the snapshot is stored, so a failed save never loses the machine.
-Disks are not copied: a restore needs the same disks, unwritten since, and
-the same devices and CPU count, or `createKernel()` rejects with the reason.
+By default a restore needs the same disks, unwritten since the snapshot.
+With `snapshot({ forkDisks: true })`, in-memory CowDisk overlays are saved
+with the VM, so each restore can write independently over the same base
+images. Both modes need the same devices and CPU count.
 Host mounts and detachable sessions survive; other vsock sessions and TCP
 connections are reset. The CLI's `--input '{save=FILE}'` and `--restore
 FILE` use it, and the page suspends a session with it.
