@@ -1051,7 +1051,7 @@ export class KernelInstance implements KernelHandle {
 			uptimeMs: k.bootTime ? performance.now() - k.bootTime : 0,
 			cpus: k.cpus,
 			compileMs: this.#compileMs,
-			block: { ...k.block.stats },
+			block: k.block.allStats(),
 			jit: k.jitStatsAll(),
 			jitCpus: k.cpus > 1 ? k.jitStatsPerCpu() : undefined,
 			kwemu: k.jit.kwemuStats(),
