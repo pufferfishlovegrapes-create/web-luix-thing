@@ -26,7 +26,7 @@
 // node (tailscale.ts) in both modes; a node that cannot start leaves the boot
 // with the Wisp network only.
 import "@wterm/dom/src/terminal.css";
-import { WTerm } from "@wterm/dom";
+import { WTerm, type TerminalCore } from "@wterm/dom";
 import { prefetchApkIndexes } from "./apk.ts";
 import { autoHide } from "./autohide.ts";
 import { AUTO_SUSPEND_HOLD_MS, AutoSuspend, AutoSuspendSkip, LEAVE_OFFER_MS, LEAVE_STAYED_MS, Pause, SuspendSaveError, allowLeave, autoSuspendLabel, pageLeaving, quietStart, resumeAskedFor, resumeChoice, resumedNote, sessionRoom, wantLeavePrompt, type SuspendFacts } from "./autosuspend.ts";
@@ -42,12 +42,14 @@ import { openCommand } from "./open.ts";
 import { store } from "./prefs.ts";
 import { attachPreview, closePreview, openPreview, previewState, previewSupported, previewUrl } from "./preview.ts";
 import { isRunning, isStopped, ui$ } from "./store.ts";
-import { currentTerminal } from "./termtabs.ts";
+import { currentTerminal, ringBell } from "./termtabs.ts";
+import { openFind } from "./termfind.ts";
+import { usingFallback } from "./termcore.ts";
 import { ScreenTail, clearSession, loadSession, saveSession, sessionCpus, sessionInfo, sessionMismatch, type SessionDevices, type SessionMeta } from "./session.ts";
 import { APPLE, CHORD, keyFor, PREFIX } from "./keys.ts";
 import { dropLegacyScope } from "./sw.ts";
 import { clearResumeRequest, setResumeRequest, takeResumeRequest } from "./ui.ts";
-import { createTerminals, ctrlCInterrupts, pasteText, setTermFont, termText, TERM_OPTIONS } from "./wterms.ts";
+import { clipboardFor, createTerminals, ctrlCInterrupts, pasteText, setTermFont, termText, TERM_OPTIONS } from "./wterms.ts";
 import { attachWayland, waylandApi } from "./wayland.ts";
 import { attachTailscale, onTailscaleEvent, tailscaleCheck, tailscaleSpec } from "./tailscale.ts";
 import { attachSerial } from "./serial.ts";
@@ -136,7 +138,8 @@ function autoRebootAllowed(): boolean {
 	return true;
 }
 
-export function start(): void {
+/** core: the console's emulation core (termcore.ts newCore(); undefined: wterm's built-in one). */
+export function start(core?: TerminalCore): void {
 	const ui = KW.ui!;
 	const cfg = KW.config;
 	KW.started = true;
@@ -613,16 +616,24 @@ export function start(): void {
 	// wterm takes the row height from --term-row-height (it does not follow the font):
 	// setTermFont sets both. Its font probe then refits the grid.
 	setTermFont(termEl, cfg.fontSize);
+	termEl.setAttribute("aria-label", "Terminal 0, the console"); // wterm names its input after it
+	const copyOut = clipboardFor(termEl, 0);
+	let restoring = false;
 	const term = new WTerm(termEl, {
 		...TERM_OPTIONS,
-		onData: (d) => send(ui.applyCtrl(d)),
+		core,
+		// Not while the saved screen of a resumed session is written again (restoring, below).
+		onClipboardWrite: (t) => { if (!restoring) copyOut(t); },
+		onBell: () => { if (!restoring) ringBell(0); },
+		onData: (d) => { if (!restoring) send(ui.applyCtrl(d)); }, // not the replies to queries on the saved screen
 		onBinary: (d) => send(d),
 		onResize: (cols, rows) => vm?.resize(cols, rows), // SIGWINCH
 	});
 	g.term = term;
 	ctrlCInterrupts(termEl, term);
-	// init() instantiates wterm's parser (a small wasm module inside the package);
-	// output written before then waits here. boot() waits for it before the kernel starts.
+	// init() starts the terminal's parser: Ghostty's core, which main.tsx loaded (or wterm's
+	// own, a small wasm module inside the package, if it did not load); output written
+	// before then waits here. boot() waits for it before the kernel starts.
 	let early: (string | Uint8Array)[] | null = [];
 	const write = (data: string | Uint8Array) => { if (early) early.push(data); else term.write(data); };
 	/**
@@ -654,6 +665,7 @@ export function start(): void {
 		for (const d of q) term.write(d);
 		if (!quietResume) ui.consoleShown(); // the first host lines are on it now
 		if (!cfg.coarse) term.focus(); // not on touch, as everywhere the page focuses by itself: it would raise the on-screen keyboard
+		if (!core) usingFallback();
 	});
 	// --- terminals (wterms.ts) -------------------------------------------------
 	// Terminal 0 is this console; 1 to 9 are terminal sessions over vsock, opened
@@ -690,8 +702,15 @@ export function start(): void {
 		focus: () => { autoHide.used(); terminals.focus(); },
 		paste: (t) => { autoHide.used(); terminals.sendCurrent(pasteText(terminals.currentTerm(), t)); }, // the key bar's Paste
 		send: (d) => { autoHide.used(); terminals.sendCurrent(d); },
-		appCursor: () => !!terminals.currentTerm().bridge?.cursorKeysApp(),
+		appCursor: () => !!terminals.currentTerm()?.bridge?.cursorKeysApp(),
 		setFontSize: (px) => { setTermFont(termEl, px); terminals.setFont(px); },
+		find: () => {
+			const n = currentTerminal(), t = terminals.currentTerm();
+			if (!t) { ui.toast("The terminal is still opening"); return; }
+			autoHide.used();
+			terminals.select(n); // its window raised and restored (the prefix's f works from anywhere)
+			openFind(n, t);
+		},
 		notice: (m) => { autoHide.needed(); write(`\r\n\x1b[1;31m${m.replace(/\n/g, "\r\n")}\x1b[0m\r\n`); }, // the console's (shown again if it hid itself)
 	};
 	KW.screenText = () => termText(term);
@@ -800,7 +819,10 @@ export function start(): void {
 				// Else (the boot lines showed after all: a plain load whose session took long to read) a line too.
 				if (quietResume) { quietResume = false; held = ""; }
 				else write(okLine(resumed.note) + "\r\n\r\n" + summary() + "\r\n");
-				if (resumed.screen?.length) write(resumed.screen); // the console as it was (the guest does not redraw it)
+				if (resumed.screen?.length) { // the console as it was (the guest does not redraw it); its bells and copies are old
+					restoring = true;
+					try { write(resumed.screen); } finally { restoring = false; }
+				}
 				write(replay);
 			} else {
 				unquiet(); // not the resume asked for (a fresh boot): its lines after all
