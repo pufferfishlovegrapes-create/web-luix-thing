@@ -76,6 +76,7 @@ pub const Kind = enum(u8) {
     /// Wd/Xd = Sn/Dn rounded towards zero (FCVTZS, FCVTZU (integer): op 1
     /// unsigned; q: Xd)
     cvtz,
+    fjcvtzs,
     /// Dd = Sn (h 0) or Sd = Dn (h 1) (FCVT)
     fcvt,
 };
@@ -113,6 +114,7 @@ pub fn decode(raw: u32) ?Fast {
     const m: u8 = @intCast((raw >> 16) & 31);
     // FMOV (general): sf 0 0 11110 ftype 1 rmode opcode 000000 Rn Rd
     switch (raw & 0xffff_fc00) {
+        0x1e7e_0000 => return .{ .kind = .fjcvtzs, .d = d, .n = n, .raw = raw },
         0x1e26_0000 => return .{ .kind = .to_x, .d = d, .n = n, .mask = 0xffff_ffff }, // fmov wd, sn
         0x9e66_0000 => return .{ .kind = .to_x, .d = d, .n = n, .mask = ~@as(u64, 0) }, // fmov xd, dn
         0x9eae_0000 => return .{ .kind = .to_x, .d = d, .n = n, .h = 1, .mask = ~@as(u64, 0) }, // fmov xd, vn.d[1]
@@ -262,6 +264,7 @@ pub fn usage(f: Fast) Use {
         .fimm => cm.wr(vlo(f.d)),
         .fcsel => cm.rd(vlo(f.n)).with(cm.rd(vlo(f.m))).with(cm.wr(vlo(f.d))).with(.{ .flags_read = true }),
         .cvtf => cm.rd(xs(f.n)).with(cm.wr(vlo(f.d))),
+        .fjcvtzs => cm.rd(vlo(f.n)).with(cm.wr(xs(f.d))).with(.{ .flags_write = true }),
         .cvtz => cm.rd(vlo(f.n)).with(cm.wr(xs(f.d))),
     };
 }
@@ -434,6 +437,7 @@ pub fn emit(e: *Emit, f: Fast, at: At) void {
             e.set(cm.l_nzcv);
             alu.exactNow(e);
         },
+        .fjcvtzs => fjcvtzs(e, f, at),
         .farith, .fsqrt, .cvtf, .cvtz, .fcvt, .fminmax, .fmadd => fpFast(e, f, at),
         .fmov1 => {
             const sign: u64 = if (f.h == 1) 1 << 63 else 1 << 31;
@@ -1258,6 +1262,64 @@ fn orFpsr(e: *Emit, l: u32) void {
     e.op(W.i32_wrap);
     e.op(W.i32_or);
     e.mem(W.i32_store, 2, fpsr_off);
+}
+
+/// Use wasm truncation for finite magnitudes below 2^63. Outside this
+/// interval high significand bits may still contribute to the low word.
+fn fjcvtzs(e: *Emit, f: Fast, at: At) void {
+    if (e.cpu().priv.a64.isa & c.featureBit(.jscvt) == 0) return e.handBack(at.k, at.pc);
+    const input = srcLocal(e, vlo(f.n), cm.l_t + 4);
+    const integer = cm.l_t;
+    const flags = cm.l_t + 1;
+    e.get(input);
+    e.k64(0x7fff_ffff_ffff_ffff);
+    e.op(W.i64_and);
+    e.k64(@bitCast(@as(f64, 0x1p63)));
+    e.op(W.i64_lt_u);
+    fzClear(e);
+    e.op(W.i32_and);
+    e.op(W.i32_eqz);
+    e.open(W.@"if", W.void_t);
+    e.handBack(at.k, at.pc);
+    e.close();
+
+    pushF(e, input, true);
+    e.op(Fo.i64_trunc_f64_s);
+    e.tee(integer);
+    e.op(W.i32_wrap);
+    e.op(W.i64_ext_u);
+    cm.set(e, xs(f.d));
+
+    // Overflow takes priority over inexact. Rounding back to double is
+    // exact here: any magnitude above 2^53 was integral to begin with.
+    e.k64(c.FPSR_IOC);
+    e.k64(c.FPSR_IXC);
+    e.k64(0);
+    e.get(integer);
+    e.op(Fo.f64_convert_i64_s);
+    pushF(e, input, true);
+    e.op(Fo.f64_ne);
+    e.op(W.select);
+    e.get(integer);
+    e.op(W.i32_wrap);
+    e.op(W.i64_ext_s);
+    e.get(integer);
+    e.op(W.i64_ne);
+    e.op(W.select);
+    e.set(flags);
+    orFpsr(e, flags);
+
+    e.k64(c.Z);
+    e.k64(0);
+    e.get(flags);
+    e.op(W.i64_eqz);
+    e.get(input);
+    e.k64(1 << 63); // -0 sets neither Z nor IXC
+    e.op(W.i64_ne);
+    e.op(W.i32_and);
+    e.op(W.select);
+    e.set(cm.l_nzcv);
+    alu.exactNow(e);
 }
 
 /// FCVTZS, FCVTZU (integer): fparith.toFixed rounding towards zero, all of
