@@ -2714,6 +2714,12 @@ installs come from the data disk on later tours. `KW.showcase` has
   the newest release: deploy only after a release with this layout
   (unkernel.wasm, distros.json, the images) exists. The images are about
   77 MB of static files (alpine 4.0, debian 72.6 MB).
+- The Docker deployment (`Dockerfile`, `docker-compose.yml`) builds the
+  latest matching release assets into the Nitro output, builds the page
+  with `KW_WISP=/wisp/`, and runs Nitro, the `wisp-server/` package and
+  Caddy in one container. Caddy terminates HTTPS for `DOMAIN` and proxies
+  `/wisp/` WebSockets to the local Wisp listener. Wisp denies cross-origin
+  browser upgrades and loopback/private destination addresses.
 - A LAN `http://` page is not a secure context: no clipboard API, no
   `deviceMemory`, no Web Locks, and no cross-origin isolation. It still
   works.

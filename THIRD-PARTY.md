@@ -6,10 +6,18 @@
 What unkernel's build outputs carry that is not unkernel's own, under which
 license, and the notices those licenses ask to travel with it. The outputs
 are the npm package [`unkernel`](https://www.npmjs.com/package/unkernel),
-the GitHub release's assets and the page. unkernel's own code is
+the GitHub release's assets, the page, and the Docker deployment.
+unkernel's own code is
 GPL-2.0-or-later ([LICENSE](LICENSE)), its SDK and page MIT
 ([LICENSE-MIT](LICENSE-MIT)); the source of everything below, and how it is
 built, is at <https://github.com/pithings/unkernel>.
+
+## Wisp server (Docker deployment)
+
+The container includes
+[`@mercuryworkshop/wisp-js`](https://github.com/MercuryWorkshop/wisp-js)
+0.5.4, licensed under LGPL-3.0-or-later. Its source and license are
+distributed in the image's `/app/wisp-server/node_modules/@mercuryworkshop/wisp-js`.
 
 ## The kernel bundle (`unkernel.wasm`)
 

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+.git
+.github
+.agents
+node_modules
+**/node_modules
+vendor
+zig-out
+.zig-cache
+web/.output
+web/.vercel
+web/.wland-local
+web/kernel
+web/public/distros
+.env
+.env.*

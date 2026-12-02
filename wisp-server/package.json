@@ -1,0 +1,15 @@
+{
+  "name": "unkernel-wisp-server",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "start": "node src/index.mjs"
+  },
+  "dependencies": {
+    "@mercuryworkshop/wisp-js": "0.5.4"
+  }
+}

@@ -239,6 +239,32 @@ kernel panic, 254 wasm trap, 255 fatal error. The CLI is built on the
 mounts](#mount-host-files) and `--forward` its
 [`vm.connect()`](#talk-over-vsock).
 
+## 🚀 Host the website and Wisp together
+
+The Docker deployment bundles the current kernel, distro images, and the
+existing Nitro website with a Wisp server into one container. Nitro serves
+the site and Linux downloads; Caddy terminates HTTPS and routes `/wisp/`
+WebSocket connections to Wisp. The page's guest networking uses that
+same-origin endpoint.
+
+Point your domain's DNS at the host, then run:
+
+```sh
+DOMAIN=linux.example.com docker compose up --build -d
+```
+
+To pin the page assets to a release, set `KW_KERNEL_RELEASE` when building
+(for example, `KW_KERNEL_RELEASE=v0.3.0-261130-3ef745b docker compose build`).
+The host must allow inbound TCP ports 80 and 443 (and UDP 443 for HTTP/3).
+Caddy obtains and renews the HTTPS certificate. Its certificate data is
+persisted in Docker volumes. For a local test, leave `DOMAIN` unset to use
+`localhost` (the host's ports 80 and 443 must be available).
+
+Wisp is an internet-facing TCP/UDP relay. The included server rejects
+cross-origin browser connections and blocks loopback/private destinations,
+but Origin checks are not authentication. Deploy it only where you intend
+to provide public guest internet access.
+
 ## 🔍 How it works
 
 Most "Linux in the browser" projects take one of three approaches:
