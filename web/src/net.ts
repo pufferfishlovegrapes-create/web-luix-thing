@@ -5,8 +5,8 @@
 // fetch() (the SDK's fetchRoutes()).
 import { NetStack, fetchRoutes, wispBackend, type NetSpec, type TailscaleSpec } from "./sdk.ts";
 
-/** The Wisp server used by this build. */
-const PROJECT_WISP_SERVERS = ["wss://i2y3qy953c.apps.bot-hosting.cloud/wisp/"];
+/** Same-origin Wisp endpoint; the reverse proxy routes it to the local service. */
+const PROJECT_WISP_SERVERS = ["/wisp/"];
 
 /** A build's Wisp URL: a relative one (`/wisp/`) is on the page's own origin, over ws: or wss: as the page is http: or https:. */
 function wispUrl(u: string): string {
@@ -18,7 +18,7 @@ function wispUrl(u: string): string {
 
 /**
  * The page's Wisp servers: the build's (KW_WISP, vite.config.ts), else the
- * configured project server. A page served elsewhere can override it with
+ * same-origin service. A page served elsewhere can override it with
  * ?wisp=.
  */
 export const DEFAULT_WISP_SERVERS: readonly string[] = Object.freeze(__KW_WISP__.length ? __KW_WISP__.map(wispUrl) : PROJECT_WISP_SERVERS);

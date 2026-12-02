@@ -144,10 +144,14 @@ deploying the page needs no kernel toolchain.
      it. So a deploy (Vercel) and CI ship a release, never a local build.
   1 and 2 show as "local build" in About (Settings), 3 as the release's tag.
 - A release: the build (or a dev server, when it starts) downloads only
-  `page.json` and the page loads everything from the release mirror,
-  `https://mirror.unkernel.dev/github/pithings/unkernel/releases/download/<tag>/<file>`
-  (`KW_MIRROR=<url>` another base), because GitHub serves release assets
-  without CORS and the mirror with: Range, one ETag on 200 and 206,
+  `page.json`. Dev pages request release files from the same-origin
+  `/_release/<tag>/<file>` route, which Vite streams from the release mirror
+  (`KW_MIRROR=<url>` another base); this avoids browser CORS restrictions
+  on forwarded development origins and preserves Range requests. Remote
+  production builds use the mirror's URLs directly:
+  `https://mirror.unkernel.dev/github/pithings/unkernel/releases/download/<tag>/<file>`.
+  GitHub serves release assets without CORS; the mirror serves them with
+  Range and one ETag on 200 and 206,
   immutable, for the origins it knows (unkernel.dev, localhost, LAN
   addresses, `*.vercel.app`). The kernels and the Vulkan translator are
   their `.wasm.gz` (the mirror sends files as they are; the SDK gunzips a

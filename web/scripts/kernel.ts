@@ -23,8 +23,11 @@
 // for 3.
 //
 // A release: only page.json is downloaded (at build time, and when a dev
-// server starts), and the page loads everything from the release mirror
-// (KW_MIRROR, default
+// server starts). A dev page fetches release files through Vite's same-origin
+// /_release proxy; remote production builds use the release mirror directly.
+// Docker downloads the release at image-build time and supplies it as local
+// KW_KERNEL/KW_DISTROS inputs, so its website serves the assets itself. The
+// release mirror (KW_MIRROR, default
 // https://mirror.unkernel.dev/github/pithings/unkernel/releases/download,
 // then /<tag>/<file>), which sends GitHub's release assets with CORS (GitHub
 // sends them without, so a browser cannot fetch them there): the UP and SMP

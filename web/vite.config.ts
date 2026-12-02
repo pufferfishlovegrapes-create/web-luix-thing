@@ -56,6 +56,7 @@
 //   PORT, HOST (NITRO_PORT, NITRO_HOST)  where it listens (default: port 3000, all interfaces)
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { Readable } from "node:stream";
 import { createRequire } from "node:module";
 import { copyFile, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -68,6 +69,15 @@ import { GL_FILES, VK_FILE, baseSplit, pageSource, rescanImages, servedName, spl
 import { IMMUTABLE, distroReply } from "./server/range.ts";
 
 const require = createRequire(import.meta.url);
+const RELEASE_MIRROR = new URL((process.env.KW_MIRROR || "https://mirror.unkernel.dev/github/pithings/unkernel/releases/download").replace(/\/+$/, ""));
+const RELEASE_PROXY = "/_release";
+
+/** Use a same-origin URL for release files in dev, avoiding browser CORS restrictions. */
+function releaseAssetUrl(url: string): string {
+	const asset = new URL(url);
+	if (asset.origin !== RELEASE_MIRROR.origin || !asset.pathname.startsWith(`${RELEASE_MIRROR.pathname}/`)) return url;
+	return `${RELEASE_PROXY}${asset.pathname.slice(RELEASE_MIRROR.pathname.length)}${asset.search}`;
+}
 
 const git = (...args: string[]) => {
 	try { return execFileSync("git", args, { cwd: import.meta.dirname, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
@@ -170,6 +180,7 @@ export default defineConfig({
 	server: {
 		host: true,
 		port: 8080,
+		proxy: { "/wisp/": { target: "ws://127.0.0.1:3001", ws: true } },
 		// The dev server's own responses (modules, /@fs/) do not go through
 		// Nitro's route rules below. A worker script must carry COEP itself,
 		// or a cross-origin isolated page refuses to start it (?worker=1).
@@ -202,6 +213,41 @@ export default defineConfig({
 				return { define: { __KW_BUILD__: JSON.stringify(await buildInfo(command === "serve")), __KW_WISP__: JSON.stringify(wisp) } };
 			},
 			configureServer(server) {
+				server.middlewares.use((req, res, next) => {
+					const incoming = new URL(req.url ?? "/", "http://localhost");
+					if (!incoming.pathname.startsWith(`${RELEASE_PROXY}/`)) return next();
+					if (req.method !== "GET" && req.method !== "HEAD") {
+						res.statusCode = 405;
+						res.setHeader("allow", "GET, HEAD");
+						res.end("GET or HEAD only\n");
+						return;
+					}
+					const suffix = incoming.pathname.slice(RELEASE_PROXY.length);
+					if (!/^\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(suffix)) {
+						res.statusCode = 404;
+						res.end("invalid release asset path\n");
+						return;
+					}
+					const target = new URL(`${RELEASE_MIRROR.pathname.replace(/\/+$/, "")}${suffix}${incoming.search}`, RELEASE_MIRROR.origin);
+					const headers = new Headers();
+					for (const name of ["range", "if-range", "if-none-match", "if-modified-since"]) {
+						const value = req.headers[name];
+						if (typeof value === "string") headers.set(name, value);
+					}
+					void fetch(target, { method: req.method, headers }).then((upstream) => {
+						res.statusCode = upstream.status;
+						for (const name of ["accept-ranges", "cache-control", "content-encoding", "content-length", "content-range", "content-type", "etag", "expires", "last-modified"]) {
+							const value = upstream.headers.get(name);
+							if (value) res.setHeader(name, value);
+						}
+						if (req.method === "HEAD" || !upstream.body) { res.end(); return; }
+						Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream<Uint8Array>).pipe(res);
+					}).catch((error: unknown) => {
+						console.error(`[release] ${target.href}: ${(error as Error).message}`);
+						if (res.headersSent) res.destroy(error instanceof Error ? error : new Error(String(error)));
+						else { res.statusCode = 502; res.end("release asset proxy failed\n"); }
+					});
+				});
 				// /distros/<name>.erofs with Range support and as they are (erofs
 				// compresses inside): Nitro's dev handler would answer public/ files
 				// compressed and in full.
@@ -247,9 +293,12 @@ export default defineConfig({
 				const s = await pageSource(dev);
 				let up: string, smp: string;
 				const abs = (u: string) => `new URL(${JSON.stringify(u)})`;
+				const remote = (u: string) => dev
+					? `new URL(${JSON.stringify(releaseAssetUrl(u))}, globalThis.location.href)`
+					: abs(u);
 				if (s.remote) {
-					up = abs(s.remote.kernel);
-					smp = s.remote.kernelSmp ? abs(s.remote.kernelSmp) : "null";
+					up = remote(s.remote.kernel);
+					smp = s.remote.kernelSmp ? remote(s.remote.kernelSmp) : "null";
 				} else if (dev) {
 					const files = await splitBase(s.base);
 					up = `new URL(${JSON.stringify(`/@fs${files.up}`)}, import.meta.url)`;
@@ -263,7 +312,7 @@ export default defineConfig({
 				}
 				let gl = "null";
 				// Against the location, not import.meta.url, which Vite would turn into an /@fs/ path.
-				if (!s.gl && s.remote?.gl) gl = abs(s.remote.gl);
+				if (!s.gl && s.remote?.gl) gl = remote(s.remote.gl);
 				else if (s.gl && dev) gl = `new URL("/_gl/${GL_FILES[0]}", globalThis.location.href)`;
 				else if (s.gl) {
 					// Fixed names in a directory named by their content: virgl.mjs loads ./virgl.wasm.
@@ -273,14 +322,16 @@ export default defineConfig({
 					gl = `new URL(import.meta.ROLLUP_FILE_URL_${ref}, import.meta.url)`;
 				}
 				let vk = "null";
-				if (!s.vk && s.remote?.vk) vk = abs(s.remote.vk);
+				if (!s.vk && s.remote?.vk) vk = remote(s.remote.vk);
 				else if (s.vk && dev) vk = `new URL("/_vk/${VK_FILE}", globalThis.location.href)`;
 				else if (s.vk) {
 					const ref = this.emitFile({ type: "asset", fileName: `assets/kwvk-naga-${s.vk.sha256.slice(0, 16)}.wasm`, source: await readFile(s.vk.wasm) });
 					vk = `new URL(import.meta.ROLLUP_FILE_URL_${ref}, import.meta.url)`;
 				}
 				const images = dev ? await (devImages ??= rescanImages(s)) : s.distros;
-				const distros = images.map(({ name, url, size, imageId }) => ({ name, url, size, ...(imageId ? { imageId } : {}) }));
+				const distros = images.map(({ name, url, size, imageId }) => ({
+					name, url: dev && s.remote ? releaseAssetUrl(url) : url, size, ...(imageId ? { imageId } : {}),
+				}));
 				return [
 					`export const kernelUrl = ${up};`,
 					`export const kernelSmpUrl = ${smp};`,
