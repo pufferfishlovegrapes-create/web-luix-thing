@@ -40,9 +40,9 @@ rAjURvwzxJLB/nSvi7sE
 `;
 
 /**
- * https://apt.ladybird.org/ladybird-noble.sources, over plain HTTP: the page
- * answers that from its mirror (config.ts DEFAULT_ROUTES), and elsewhere the
- * host redirects to https. The key signs the repository either way.
+ * https://apt.ladybird.org/ladybird-noble.sources, over plain HTTP. A
+ * fetchRoutes mapping can answer that from a mirror; otherwise the host
+ * redirects to HTTPS. The key signs the repository either way.
  */
 const SOURCES = `Types: deb
 URIs: http://apt.ladybird.org/

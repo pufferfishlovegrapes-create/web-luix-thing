@@ -151,7 +151,8 @@ test("VkHost: a lost device cuts its programs off, the next one gets a new devic
 	const adapter = { features: [], limits: { maxBindGroups: 4 }, info: { vendor: "fake" },
 		requestDevice: async () => (devices++, { lost: new Promise(() => {}), features: [] }) };
 	const nav = globalThis.navigator as unknown as Record<string, unknown>;
-	Object.defineProperty(nav, "gpu", { value: { requestAdapter: async () => adapter }, configurable: true });
+	const adapterOptions: object[] = [];
+	Object.defineProperty(nav, "gpu", { value: { requestAdapter: async (options: object) => (adapterOptions.push(options), adapter) }, configurable: true });
 	try {
 		const modules: VkModules = { VkRenderer: FakeRenderer, loadVkShader: async () => ({}) };
 		const logs: string[] = [];
@@ -162,6 +163,7 @@ test("VkHost: a lost device cuts its programs off, the next one gets a new devic
 		onConn!(a.conn);
 		a.push(new Uint8Array([1]));
 		await host.loaded;
+		assert.deepEqual(adapterOptions[0], { powerPreference: "high-performance" });
 		for (let i = 0; i < 50 && !renderers[0]?.closers.length; i++) await new Promise((r) => setTimeout(r, 10));
 		assert.equal(host.stats.renderer?.presents, 1, "the renderer's counters are in vm.vk.stats");
 		// the renderer fails and closes its streams, then reports the loss

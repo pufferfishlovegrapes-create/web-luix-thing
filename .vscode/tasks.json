@@ -1,0 +1,28 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Start unkernel web app",
+			"type": "shell",
+			"command": "pnpm",
+			"args": [
+				"dev",
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Start Wisp backend",
+			"type": "shell",
+			"command": "pnpm",
+			"args": [
+				"--dir",
+				"wisp-server",
+				"dev"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		}
+	]
+}

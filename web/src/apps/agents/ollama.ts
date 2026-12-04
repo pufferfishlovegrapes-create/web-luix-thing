@@ -135,9 +135,8 @@ BIN_SHA=${OLLAMA_BIN_SHA256}
 LLAMA=${LLAMA}
 LURL=https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-ubuntu-vulkan-arm64.tar.gz
 LSHA=${LLAMA_SHA256}
-# Downloads try the page's mirror first: plain HTTP to mirror.unkernel.dev is
-# answered by the page's fetch() (config.ts DEFAULT_ROUTES), not carried over
-# the network relay; then the upstream itself. dl UPSTREAM MIRROR_PATH CURL_ARGS...
+# Downloads try the HTTP mirror first; fetchRoutes can answer it in the page,
+# otherwise Wisp carries the request. Then the upstream itself. dl UPSTREAM MIRROR_PATH CURL_ARGS...
 MIRROR=http://mirror.unkernel.dev
 dl() {
 	local up=$1 mp=$2

@@ -45,7 +45,7 @@ export interface VkOptions {
 	device?: VkGpuDevice;
 	/** With `device`: its adapter (for the hello reply's description). */
 	adapter?: VkGpuAdapter;
-	/** The adapter's power preference when the host requests one. */
+	/** The adapter's power preference (default: "high-performance"). */
 	powerPreference?: "low-power" | "high-performance";
 	/** Log every renderer line as "[vk] ..." (default true). */
 	log?: boolean;
@@ -167,12 +167,12 @@ export function prepareVk(opt: VkOption | undefined, vsock: boolean, platform: V
  * there is no OffscreenCanvas, where the renderer offers none), else why
  * not; at most 2 s, in parallel with the renderer's own device request.
  */
-export async function probeCanvas(gpu: { requestAdapter(o?: object): Promise<VkGpuAdapter | null> }): Promise<string | null> {
+export async function probeCanvas(gpu: { requestAdapter(o?: object): Promise<VkGpuAdapter | null> }, adapterOptions?: object): Promise<string | null> {
 	const OC = (globalThis as { OffscreenCanvas?: new (w: number, h: number) => any }).OffscreenCanvas;
 	if (!OC) return null; // the renderer offers no external present without one anyway
 	let dev: any;
 	try {
-		const adapter = await gpu.requestAdapter();
+		const adapter = await gpu.requestAdapter(adapterOptions);
 		if (!adapter) return "no adapter for the probe";
 		dev = await adapter.requestDevice();
 		let lost: string | null = null;
@@ -303,8 +303,9 @@ export class VkHost {
 			if (!device) {
 				const gpu = (globalThis.navigator as unknown as { gpu?: { requestAdapter(o?: object): Promise<VkGpuAdapter | null> } }).gpu;
 				if (!gpu) throw new Error("no navigator.gpu");
-				canvas = probeCanvas(gpu);
-				adapter = (await gpu.requestAdapter(opts.powerPreference ? { powerPreference: opts.powerPreference } : undefined)) ?? undefined;
+				const adapterOptions = { powerPreference: opts.powerPreference ?? "high-performance" };
+				canvas = probeCanvas(gpu, adapterOptions);
+				adapter = (await gpu.requestAdapter(adapterOptions)) ?? undefined;
 				if (!adapter) throw new Error("navigator.gpu.requestAdapter() gave no adapter");
 				// Every feature the adapter has and its maximum limits: the ICD derives Vulkan's from them.
 				const requiredLimits: Record<string, number> = {};

@@ -1,7 +1,8 @@
 # kwemu: MMU, block cache and JIT core
 
-kwemu is the guest CPU, linked into the kernel. The CPU itself is AArch64
-(`src/a64`, a64.md). This file covers what lies under it and is
+kwemu is the guest CPU, linked into the kernel. Its exported CPU is AArch64
+(`src/a64`, a64.md); an initial, non-exported x86-64 reference interpreter
+is under development in `src/x64`. This file covers what lies under them and is
 ISA-neutral: `struct kw_cpu`, the page walker and TLBs and the block
 cache (`src/emu/kwemu.zig`), the JIT core (`src/emu/jitcore.zig`,
 `Jit(I)` over the ISA's emit hooks), shared types and AES/carry-less
@@ -16,6 +17,7 @@ machinery that is unchanged.
 | Path | What |
 | --- | --- |
 | `src/libkwemu.zig` | library root: exports the A64 C ABI (`src/a64/run.zig`) |
+| `src/x64` | experimental reference interpreter and decoder tests; not exported in the C ABI |
 | `src/emu/kwemu.zig` | `Cpu` (struct kw_cpu), page walker and TLBs, the block cache (lookup, validation, code tracking, op arena; generic over the ISA's block hooks), `kw_debug_cpu_of_jit_buf` |
 | `src/emu/jitcore.zig` | the JIT core: slot pool, host imports, compile policy, `install` and its emit retries, module skeleton, regions, the compile window, `Emit` helpers, statistics (`Jx`) |
 | `src/cpu/core.zig` | `Hart` (traps, exclusive monitor), `Kind`, `Access`, `Error`, `Exit`, `smp`; AES tables (`aes`), carry-less multiply (`bitmanip`) |

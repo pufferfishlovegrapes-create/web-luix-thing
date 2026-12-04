@@ -42,9 +42,8 @@
 //   Then the traffic: the
 //   current rates in and out, a sparkline of both (the last three minutes,
 //   with its scale and a crosshair), then the facts: the interfaces and their
-//   state (guest operstate; no addresses: the page does not read them), the
-//   totals since boot and the plain-HTTP hosts the page answers with
-//   fetch() (config.ts DEFAULT_ROUTES); nothing of it without the network.
+//   state (guest operstate; no addresses: the page does not read them) and
+//   the totals since boot; nothing of it without the network.
 //   Then Tailscale's section (TailscalePanel.tsx TailscaleSection:
 //   a compact row while it is off and not set up, else its state, facts,
 //   devices, exit node and actions). The header's Monitor (System's
@@ -296,12 +295,10 @@ function Fact({ label, value, title, className = "text-fg" }: { label: string; v
 /** The traffic: rates, sparkline, facts (the top of this file). */
 function Traffic() {
 	const st = useStats();
-	const cfg = KW.config;
 	const g = !st.waiting && !st.idle ? st.guest : null;
 	const rx = g?.derived.rx ?? null, tx = g?.derived.tx ?? null;
 	const devs = g ? g.raw.net.filter((n) => n.name !== "lo") : [];
 	const tot = devs.reduce((s, x) => ({ rx: s.rx + x.rx, tx: s.tx + x.tx }), { rx: 0, tx: 0 });
-	const routes = cfg.routes ? Object.keys(cfg.routes) : [];
 	return (
 		<div id="tb-net-traffic" className="flex flex-col gap-2.5 px-4 pt-2.5 pb-3">
 			<div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
@@ -316,10 +313,6 @@ function Traffic() {
 			<dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4">
 				{devs.length > 0 && <Fact label={devs.length > 1 ? "Interfaces" : "Interface"} value={devs.map((d) => `${d.name} ${g?.raw.ifs[d.name] ?? ""}`.trim()).join(" · ")} />}
 				{g && <Fact label="Since boot" value={`in ${fmtBytes(tot.rx)} · out ${fmtBytes(tot.tx)}`} />}
-				{routes.length > 0 && (
-					<Fact label="HTTP mirrors" value={`${routes[0]}${routes.length > 1 ? ` and ${routes.length - 1} more` : ""}, by the page's fetch()`}
-						title={`Plain HTTP to these hosts is answered by the page from their CORS mirrors:\n${routes.map((h) => `${h} → ${cfg.routes![h]}`).join("\n")}`} />
-				)}
 			</dl>
 		</div>
 	);

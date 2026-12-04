@@ -6,11 +6,11 @@
 //
 // The settings below are kept in localStorage (SETTINGS_KEY: {name: value},
 // only those that differ from the defaults). Each one except ?simulate,
-// ?showcase, ?routes and ?autohide has a control in Settings (Options.tsx); Reboot saves
+// ?showcase and ?autohide has a control in Settings (Options.tsx); Reboot saves
 // them there (ui.ts nextSettings()) and loads the page's bare URL. A URL
 // parameter of the same name overrides the saved one for that load (links,
-// the browser tests); the page never writes the URL. ?simulate, ?showcase,
-// ?routes and ?autohide are read from the URL only.
+// the browser tests); the page never writes the URL. ?simulate, ?showcase
+// and ?autohide are read from the URL only.
 //
 //   ?mem=MiB                           kernel memory (default: auto, from the SDK's autoMemoryMiB():
 //                                      512 on phones, 2048 otherwise, less on low-memory devices)
@@ -43,9 +43,6 @@
 //   ?tsserverkey=mkey:<hex>            that server's public key, which the page cannot fetch from
 //                                      headscale (its /key answers without CORS)
 //   ?tshost=<name>                     the node's host name (default the SDK's, unkernel)
-//   ?routes=0                          URL only: plain HTTP to the hosts of DEFAULT_ROUTES goes
-//                                      through Wisp too (default: answered with fetch() from
-//                                      their CORS mirrors, the SDK's fetchRoutes(); net.ts)
 //   ?jit=0                             kwemu interprets only (default: its JIT tier compiles hot
 //                                      guest code to WebAssembly; counters in KW.jitStats())
 //   ?verbose=1                         write every kernel message to the terminal, in gray
@@ -104,9 +101,9 @@
 //                                      and lets it go when the program stops; black frames until
 //                                      then and when refused. A resumed session keeps the camera
 //                                      it was saved with.
-//   ?distro=<name> | ?distro=none     the distro image to boot (default debian, else the first;
-//                                      an unknown name boots the default and says so; none: no
-//                                      image, the base shell). Its changes to the root
+//   ?distro=<name> | ?distro=none     the distro image to boot (default debian; Settings offers
+//                                      Debian only, other images remain available by URL for tests;
+//                                      none: no image, the base shell). Its changes to the root
 //                                      live in /data/distros/<name>/ on the data disk.
 //   ?gl=0 | ?gl=1                      guest GL (Debian only; default on where the display is,
 //                                      ?display=0 turns it off unless ?gl=1): the guest's Mesa
@@ -233,29 +230,12 @@ export interface DistroEntry {
 	imageId?: string;
 }
 
-/** The images offered, debian first. */
+/** The page's distro images, also used by diagnostic pages and explicit URLs. */
 export const DISTROS_OFFERED: readonly DistroEntry[] = DISTROS;
+/** The browser's Sober-focused distro selector; other images remain available to diagnostics. */
+export const DISTROS_SELECTABLE: readonly DistroEntry[] = DISTROS.filter((d) => d.name === "debian");
 /** The ?distro= default. */
 export const DEFAULT_DISTRO = DISTROS_OFFERED.find((d) => d.name === "debian")?.name ?? DISTROS_OFFERED[0]?.name ?? "none";
-
-/**
- * Plain-HTTP hosts the guest's network answers with fetch() (net.ts), each
- * from a CORS-enabled mirror with the same paths under the base: Debian's
- * apt sources. ?routes=0 turns them off.
- */
-export const DEFAULT_ROUTES: Readonly<Record<string, string>> = Object.freeze({
-	"deb.debian.org": "https://mirror.unkernel.dev/deb",
-	// The mirror's other paths, under its own name: /github/OWNER/REPO/releases/download/TAG/ASSET
-	// (llama.cpp's and Ollama's) and /ollama/v2/library/NAME/{manifests/TAG,blobs/sha256:HEX}
-	// (Ollama's registry), which the llama.cpp and Ollama apps' scripts ask first (apps/agents), and
-	// /claude, /nodejs, /opencode, /astral and /github/astral-sh/uv, which the install shim asks
-	// first where the name resolves to a routed address (guest/base/rootfs/usr/lib/kw/shim).
-	// And /ppa/OWNER/PPA/ubuntu and /ports/ubuntu-ports (Launchpad's and ports.ubuntu.com's dists
-	// and pool, arm64 and all), which VLC's script asks first likewise (apps/media/vlc.ts).
-	"mirror.unkernel.dev": "https://mirror.unkernel.dev",
-	// Ladybird's apt repository (apps/browsers/ladybird.ts), as Debian's.
-	"apt.ladybird.org": "https://mirror.unkernel.dev/ladybird",
-});
 
 /** The project's source, linked from About and the boot notes. */
 export const REPO = "https://github.com/pithings/unkernel";
@@ -352,8 +332,6 @@ export interface Config {
 	net: boolean;
 	/** ?wisp= servers, or null for net.ts DEFAULT_WISP_SERVERS. */
 	wisp: string[] | null;
-	/** Plain-HTTP hosts answered with fetch(): DEFAULT_ROUTES, or null with ?routes=0. */
-	routes: Record<string, string> | null;
 	/** The Tailscale option (?tailscale=1; off by default). */
 	tailscaleParam: boolean;
 	/** This load joins a tailnet (the option, with the network, where tailscaleBlocker() allows): the spec's parts that are settings, else null. */
@@ -571,10 +549,13 @@ export function vkBlocker(): string | null {
  * apps); the request makes no device. No answer in 3 s counts as an adapter.
  */
 export async function vkAdapterBlocker(): Promise<string | null> {
-	const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+	const gpu = (navigator as { gpu?: { requestAdapter(options?: object): Promise<unknown> } }).gpu;
 	if (!gpu) return null; // vkBlocker() said so
 	try {
-		const adapter = await Promise.race([gpu.requestAdapter(), new Promise((r) => setTimeout(() => r(true), 3000))]);
+		const adapter = await Promise.race([
+			gpu.requestAdapter({ powerPreference: "high-performance" }),
+			new Promise((r) => setTimeout(() => r(true), 3000)),
+		]);
 		if (adapter) return null;
 	} catch {
 		// As no adapter.
@@ -700,9 +681,11 @@ export function readConfig(search: string = location.search, saved: Record<strin
 	const distroAsked = params.get("distro");
 	let distroParam = DEFAULT_DISTRO, distroWhy: string | null = null;
 	const names = DISTROS_OFFERED.map((d) => d.name);
-	if (distroAsked === "none") distroParam = "none";
-	else if (distroAsked && names.includes(distroAsked)) distroParam = distroAsked;
-	else if (distroAsked) distroWhy = `distro ${distroAsked} is not an image of this page (${[...names, "none"].join(", ")}): booting ${DEFAULT_DISTRO}`;
+	if (url.has("distro") && distroAsked === "none") distroParam = "none";
+	else if (url.has("distro") && distroAsked && names.includes(distroAsked)) distroParam = distroAsked;
+	else if (url.has("distro") && distroAsked) distroWhy = `distro ${distroAsked} is not an image of this page (${[...names, "none"].join(", ")}): booting ${DEFAULT_DISTRO}`;
+	else if (distroAsked && DISTROS_SELECTABLE.some((d) => d.name === distroAsked)) distroParam = distroAsked;
+	else if (distroAsked) distroWhy = `saved distro ${distroAsked} is no longer offered; booting ${DEFAULT_DISTRO}`;
 	const distro = DISTROS_OFFERED.find((d) => d.name === distroParam) ?? null;
 	const autosuspend = parseAutoSuspend(params.get("autosuspend"), mobile);
 	// Guest GL: on by default where the display is (the renderer loads on the guest's first GL use).
@@ -753,7 +736,6 @@ export function readConfig(search: string = location.search, saved: Record<strin
 		cmdlineGiven: !!append || !!root,
 		net: wispParam !== "0",
 		wisp: wisp?.length ? wisp : null,
-		routes: url.get("routes") === "0" ? null : { ...DEFAULT_ROUTES },
 		tailscaleParam,
 		// Not started at all while the URL's settings wait for the user (not even on the saved ones).
 		tailscale: tailscaleParam && !tailscaleWhy && !tailscaleAsk ? {

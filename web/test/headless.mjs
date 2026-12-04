@@ -146,7 +146,7 @@ const scenarios = {
 		const k = await page.evaluate("KW.config.kernelUrl");
 		if (!/\/unkernel(?!-smp)[^/]*\.wasm(\.gz)?$/.test(k)) throw new Error(`the kernel is not the base bundle unkernel.wasm: ${k}`);
 		const distro = await page.evaluate("KW.config.distro?.url ?? ''");
-		if (!/^(\/distros\/|https:\/\/\S+\/)debian(-[0-9a-f]{16})?\.erofs$/.test(distro)) throw new Error(`the default distro is not the debian image: ${distro}`);
+		if (!/^(\/distros\/|\/_release\/[^/]+\/|https:\/\/\S+\/)debian(-[0-9a-f]{16})?\.erofs$/.test(distro)) throw new Error(`the default distro is not the debian image: ${distro}`);
 		console.log(`  kernel ${k}, distro ${distro}`);
 		// kwemu's JIT tier works here too (lowered kernel, page main thread): hot code gets compiled.
 		await page.evaluate(`globalThis.kernel.sendInput(${JSON.stringify("head -c 4000000 /dev/zero | sha256sum | cut -c1-16; echo jit-$((6*7))\r")})`);
@@ -206,11 +206,11 @@ const scenarios = {
 			// CPUs: only where the page has the SMP kernel and may boot it (else the slider is disabled).
 			const cpus = !$("opt-cpus").disabled && $("opt-cpus").dataset.values.split(",").includes("2");
 			if (cpus) range("opt-cpus", "2");
-			// Distro: none (the base shell) is always there; the default is the radio checked now.
+			// The Sober-focused page offers Debian only.
 			const distroDefault = document.querySelector("#opt-distro input:checked")?.id;
+			const distroOptions = [...document.querySelectorAll("#opt-distro input[name=distro]")].map((e) => e.value);
 			// Guest GL, before the distro: its box is disabled with another distro (and without a renderer or WebGL2), its value kept.
 			check("opt-gl", true);
-			check("opt-distro-none", true);
 			// Suspend in the background: this device's default is the radio checked now; Ask before closing is on.
 			const autoDefault = document.querySelector("#opt-autosuspend input:checked")?.id;
 			check("opt-autosuspend-30", true); check("opt-askleave", false);
@@ -229,14 +229,14 @@ const scenarios = {
 			check("opt-gl", false);
 			check("opt-tailscale", false); set("opt-tsauthkey", "", "input");
 			await tick();
-			return { before, all, wispShown, label, off, reset: KW.ui.nextSettings(), wispHidden: $("opt-wisp-row").hidden, cpus, distroDefault, autoDefault, workerDefault: KW.config.workerDefault, cpuNext: !KW.config.smpBlocked && KW.config.cpuSuggested || 1 };
+			return { before, all, wispShown, label, off, reset: KW.ui.nextSettings(), wispHidden: $("opt-wisp-row").hidden, cpus, distroDefault, distroOptions, autoDefault, workerDefault: KW.config.workerDefault, cpuNext: !KW.config.smpBlocked && KW.config.cpuSuggested || 1 };
 		})()`);
 		const q = new URLSearchParams(opts.all);
 		// The page runs at ?worker=0&cpus=1 (lib.mjs goto()): only those, where they differ from the defaults.
 		const home = new URLSearchParams(opts.before);
 		if (JSON.stringify(opts.before) !== JSON.stringify(opts.reset) || [...home.keys()].some((k) => k !== "worker" && k !== "cpus") || !opts.wispShown || !opts.wispHidden || opts.label !== "Reboot to apply"
 			|| q.get("mem") !== "64" || q.get("wisp") !== "wss://a.example/,wss://b.example/" || q.get("jit") !== "0" || q.get("verbose") !== "1"
-			|| q.get("append") !== "console=hvc0 rdinit=/bin/sh" || q.get("data") !== "0" || q.get("root") !== "initramfs" || q.get("worker") !== (opts.workerDefault ? null : "1") || q.get("cpus") !== (opts.cpus && opts.cpuNext !== 2 ? "2" : null) || opts.distroDefault !== "opt-distro-debian" || q.get("distro") !== "none" || opts.off.wisp !== "0"
+			|| q.get("append") !== "console=hvc0 rdinit=/bin/sh" || q.get("data") !== "0" || q.get("root") !== "initramfs" || q.get("worker") !== (opts.workerDefault ? null : "1") || q.get("cpus") !== (opts.cpus && opts.cpuNext !== 2 ? "2" : null) || opts.distroDefault !== "opt-distro-debian" || JSON.stringify(opts.distroOptions) !== '["debian"]' || q.has("distro") || opts.off.wisp !== "0"
 			|| opts.autoDefault !== "opt-autosuspend-0" || q.get("autosuspend") !== "30" || q.get("askleave") !== "0" || q.get("gl") !== "1" || q.get("tailscale") !== "1" || JSON.stringify(opts.all).includes("tskey-auth-test"))
 			throw new Error(`options do not map to the settings: ${JSON.stringify(opts)}`);
 		console.log(`  options -> ${q}`);

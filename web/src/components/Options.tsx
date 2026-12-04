@@ -29,7 +29,7 @@
 // values nextSettings() reads.
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from "react";
 import { AUTO_SUSPEND_CHOICES, autoSuspendLabel } from "../autosuspend.ts";
-import { DATA_SIZE_DEFAULT, DATA_SIZE_UNCAPPED, DEFAULT_CMDLINE, dataSizeCap, DEFAULT_DISTRO, DISTROS_OFFERED, GL_DISTROS, VK_DISTROS } from "../config.ts";
+import { DATA_SIZE_DEFAULT, DATA_SIZE_UNCAPPED, DEFAULT_CMDLINE, dataSizeCap, DEFAULT_DISTRO, DISTROS_SELECTABLE, GL_DISTROS, VK_DISTROS } from "../config.ts";
 import { capitalize } from "../format.ts";
 import { KW } from "../kw.ts";
 import { useStore, type Options as Opts } from "../store.ts";
@@ -245,10 +245,9 @@ export function MachineOptions() {
 export function DistroOptions() {
 	const cfg = KW.config;
 	const o = useStore((s) => s.options);
-	// Distro: the images (debian first) and none, the base shell.
+	// The Sober-focused page offers Debian only.
 	const mib1 = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MiB`;
-	const distros = [...DISTROS_OFFERED.map((d) => ({ value: d.name, label: capitalize(d.name), title: `${d.url}, ${mib1(d.size)}, streamed` })),
-		{ value: "none", label: "None (base shell)", title: "no distro image: the base initramfs's busybox shell" }];
+	const distros = DISTROS_SELECTABLE.map((d) => ({ value: d.name, label: capitalize(d.name), title: `${d.url}, ${mib1(d.size)}, streamed` }));
 	const distroNote = cfg.distroWhy ? `${cfg.distroWhy}.`
 		: `A read-only image under the root overlay; its changes are kept per distro on the data disk. Default ${DEFAULT_DISTRO}.`;
 	return (

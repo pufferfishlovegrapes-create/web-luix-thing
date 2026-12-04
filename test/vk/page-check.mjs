@@ -45,7 +45,7 @@
 //      monitor-*.png (the page) and monitor-vulkan-*.png (the panel), idle
 //      and vkcube
 //
-//   node test/vk/page-check.mjs [--port N] [--kernel FILE] [--built] [--inline] [--fresh] [--no-tile] [--relay FILE] [--shots DIR] [--chrome BIN] [--timeout S] [--verbose]
+//   node test/vk/page-check.mjs [--port N] [--kernel FILE] [--built] [--inline] [--fresh] [--direct] [--binfmt-only] [--sober] [--no-tile] [--relay FILE] [--shots DIR] [--chrome BIN] [--timeout S] [--verbose]
 //
 // --built: the built Node server (web/.output) instead of the dev server;
 // its kernel is the one the build took (build with KW_KERNEL=FILE
@@ -59,6 +59,12 @@
 // tile). The browser: the Playwright Chromium (BIN or $CHROME), the only one
 // with a WebGPU adapter here (SwiftShader; .agents/vk.md, Testing). Exit 0
 // when every check run passed, 1 on a failure, 2 when it could not run.
+// --direct: run vkcube with `wland` instead of depending on the launcher's
+// Graphics folder; useful in builds that intentionally omit that app group.
+// --sober: with --fresh --direct, use a temporary 8 GiB data disk, verify
+// Box64 works from a mount namespace, then install Sober and test its launch.
+// --binfmt-only: with --fresh --direct, verify Box64 works from bwrap without
+// downloading Sober.
 import { spawn, spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -78,6 +84,9 @@ const timeout = Number(opt("--timeout", "900")) * 1000;
 const inline = args.includes("--inline");
 const fresh = args.includes("--fresh");
 const tile = !args.includes("--no-tile");
+const direct = args.includes("--direct");
+const binfmtOnly = args.includes("--binfmt-only");
+const soberProbe = args.includes("--sober") || binfmtOnly;
 const built = args.includes("--built");
 const verbose = args.includes("--verbose");
 const shots = opt("--shots", "");
@@ -302,7 +311,7 @@ try {
 	await send("Network.enable");
 	await send("Page.enable");
 	// The default URL but for the test's own parameters: no ?vk=.
-	const url = `http://127.0.0.1:${port}/?distro=debian&cpus=1&mem=1024&autosuspend=0&askleave=0&autohide=0${inline ? "&worker=0" : ""}${fresh ? "&data=0" : ""}`;
+	const url = `http://127.0.0.1:${port}/?distro=debian&cpus=1&mem=${binfmtOnly ? "512" : "1024"}&autosuspend=0&askleave=0&autohide=0${inline ? "&worker=0" : ""}${fresh ? (soberProbe && !binfmtOnly ? "&datasize=8" : "&data=0") : ""}`;
 
 	if (!fresh) {
 		await openPage(url);
@@ -324,9 +333,11 @@ try {
 	say(`row: ${row0}`);
 	report("vk on by default, renderer idle", cfg.vk === true && cfg.asked === false && st0?.state === "idle" && wasmRequests.length === 0 && / Guest Vulkan: on, not loaded yet/.test(row0),
 		`${JSON.stringify(cfg)}; status ${JSON.stringify(st0)}; ${wasmRequests.length} kwvk-naga.wasm requests; ${row0.slice(0, 160)}`);
-	const m0 = await monitor("idle", 2500);
-	report("the monitor: Vulkan not loaded", /^Vulkan .*Not loaded/.test(m0.card) && !/Vulkan:/.test(m0.gpuLabel) && wasmRequests.length === 0,
-		`panel "${m0.card.slice(0, 120)}"; GPU meter "${m0.gpuLabel}"; ${wasmRequests.length} kwvk-naga.wasm requests`);
+	if (!direct) {
+		const m0 = await monitor("idle", 2500);
+		report("the monitor: Vulkan not loaded", /^Vulkan .*Not loaded/.test(m0.card) && !/Vulkan:/.test(m0.gpuLabel) && wasmRequests.length === 0,
+			`panel "${m0.card.slice(0, 120)}"; GPU meter "${m0.gpuLabel}"; ${wasmRequests.length} kwvk-naga.wasm requests`);
+	}
 	const icd = await sh("ls -l /usr/lib/kw/libvulkan_kw.so /usr/share/vulkan/icd.d/; command -v vulkaninfo vkcube");
 	say(`guest: ${icd.out.replace(/\n/g, " | ")}`);
 	// --relay: the relay under test over the image's, and the boot's relay started again with it
@@ -353,13 +364,24 @@ try {
 			(fresh || (wasmRequests.length > 0 && wasmRequests.every((r) => r.at >= first))),
 			`status ${JSON.stringify(st)}; wasm ${JSON.stringify(wasmRequests)} (the first instance at ${first} s); ${row.slice(0, 260)}`);
 	};
-	if (!fresh) await vulkaninfo();
+	if (direct && fresh) {
+		const pkgs = binfmtOnly
+			? "bubblewrap hello:amd64"
+			: soberProbe
+				? "flatpak dbus-daemon bubblewrap hello:amd64"
+				: "libvulkan1 vulkan-tools libwayland-client0";
+		const setup = soberProbe ? "sudo -n dpkg --add-architecture amd64 && " : "";
+		const install = await sh(`${setup}sudo -n apt-get update -q && sudo -n apt-get install -y -q --no-install-recommends ${pkgs}`, 300000);
+		report(soberProbe ? "install Box64 mount-namespace test dependencies" : "install Vulkan tools for direct guest launch",
+			install.code === 0, `exit ${install.code}; ${install.out.slice(-1000)}`);
+	}
+	if ((!fresh || direct) && !soberProbe) await vulkaninfo();
 
 	// 3: the launcher's Vulkan tiles (vkcube, then vkmark), each window's pixels; with vkcube the row's frame rate
 	// opts: wait (ms for the window: an install over the network takes longer), animated (two screenshots
 	// must differ), rate (print the row's frame rate)
 	const tileCase = async (id, re, proc, rowCheck, opts = {}) => {
-		const clicked = await evaluate(`(async () => {
+		const clicked = direct && id === "vkcube" ? "direct guest command" : await evaluate(`(async () => {
 			const until = async (f) => { for (let i = 0; i < 50 && !f(); i++) await new Promise((r) => setTimeout(r, 100)); return f(); };
 			await until(() => document.querySelector("#dock-launcher"));
 			if (!document.querySelector("#launcher")) document.querySelector("#dock-launcher").click();
@@ -373,6 +395,10 @@ try {
 			return "clicked";
 		})()`);
 		say(`${id} tile: ${clicked}`);
+		if (direct && id === "vkcube") {
+			const start = await sh("nohup wland vkcube --wsi wayland >/tmp/kw-vkcube.log 2>&1 </dev/null & echo $!", 30000);
+			say(`direct vkcube start (exit ${start.code}): ${start.out}`);
+		}
 		const find = `KW.wayland.windows().find((w) => ${re}.test(w.title + ' ' + w.appId))`;
 		const win = await waitFor(`${find} && JSON.stringify(KW.wayland.windows())`, opts.wait ?? (fresh ? 900000 : 180000), 500);
 		if (!win) {
@@ -428,9 +454,11 @@ try {
 					report("vkcube by external buffers (zero-copy)", c1.ext === true && d("presents") > 5 && d("externalPresents") === d("presents") && dw("extImages") > 5 && d("bytesRead") === 0 && /zero-copy presentation/.test(zrow), `${what}; row: ${zrow.slice(zrow.indexOf("Wayland windows"), zrow.indexOf("Wayland windows") + 160)}`);
 				else
 					report("vkcube by readback (the relay has no external buffers)", c1.ext === false && d("presents") > 5 && d("externalPresents") === 0 && d("bytesRead") > 0 && /by readback into wl_shm/.test(zrow), what);
-				const m1 = await monitor("vkcube", 6000);
-				report("the monitor: Vulkan's frames while vkcube runs", /Vulkan: [\d.]+ fps · 1 instance/.test(m1.gpuLabel) && /^Vulkan .*\d fps/.test(m1.card),
-					`GPU meter "${m1.gpuLabel.replace(/\n/g, " | ")}"; panel "${m1.card.slice(0, 200)}"`);
+				if (!direct) {
+					const m1 = await monitor("vkcube", 6000);
+					report("the monitor: Vulkan's frames while vkcube runs", /Vulkan: [\d.]+ fps · 1 instance/.test(m1.gpuLabel) && /^Vulkan .*\d fps/.test(m1.card),
+						`GPU meter "${m1.gpuLabel.replace(/\n/g, " | ")}"; panel "${m1.card.slice(0, 200)}"`);
+				}
 			}
 		}
 		await sh(`pkill -x ${proc}; true`);
@@ -438,7 +466,7 @@ try {
 	};
 	if (tile) {
 		await tileCase("vkcube", "/cube/i", "vkcube", true);
-		if (fresh) await vulkaninfo();
+		if (fresh && !direct) await vulkaninfo();
 		if (!fresh && !args.includes("--no-vkmark")) {
 			const has = await sh("command -v vkmark");
 			if (has.code === 0) await tileCase("vkmark", "/vkmark/i", "vkmark", false);
@@ -450,6 +478,52 @@ try {
 		if (!args.includes("--no-vkd3d") && (args.includes("--vkd3d") || (!fresh && (await sh("command -v vkd3d-gears")).code === 0))) {
 			await tileCase("d3d12gears", "/xwayland/i", "vkd3d-gears", false, { wait: 900000, animated: true, rate: true });
 			await tileCase("d3d12triangle", "/xwayland/i", "vkd3d-triangle", false, { rate: true });
+		}
+	}
+	if (soberProbe) {
+		if (!fresh || !direct) throw new Error("--sober/--binfmt-only requires --fresh --direct");
+		if (!binfmtOnly) {
+			const size = JSON.parse(await evaluate("JSON.stringify({ data: KW.config.data, size: KW.config.dataSizeGiB })"));
+			report("Sober test has an isolated data disk", size.data === true && size.size === 8, JSON.stringify(size));
+		}
+
+		const hello = await sh("hello", 300000);
+		report("run the x86 mount-namespace probe before registration change", hello.code === 0 && /Hello, world!/.test(hello.out),
+			`exit ${hello.code}; ${hello.out.slice(-1000)}`);
+		if (hello.code !== 0) throw new Error("could not run the x86 mount-namespace probe");
+		const binfmt = await sh(`sudo -n sh -c 'd=/proc/sys/fs/binfmt_misc; echo before:; cat $d/x86_64 2>&1; printf "%s\\\\n" "-1" > $d/x86_64; echo unregister:$?; printf "%b\\\\n" ":x86_64:M::\\\\x7fELF\\\\x02\\\\x01\\\\x01\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x00\\\\x02\\\\x00\\\\x3e\\\\x00:\\\\xff\\\\xff\\\\xff\\\\xff\\\\xff\\\\xfe\\\\xfe\\\\x00\\\\xff\\\\xff\\\\xff\\\\xff\\\\xff\\\\xff\\\\xff\\\\xff\\\\xfe\\\\xff\\\\xff\\\\xff:/usr/local/libexec/kw-binfmt:F" > $d/register; echo register:$?; cat $d/x86_64 2>&1'`);
+		report("register Box64 for mount-namespace executables", binfmt.code === 0 && /flags: F/.test(binfmt.out),
+			`exit ${binfmt.code}; ${binfmt.out}`);
+		if (binfmt.code !== 0 || !/flags: F/.test(binfmt.out)) throw new Error("could not register the namespace-safe Box64 interpreter");
+		const hiddenInterpreter = await sh("sudo -n bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /usr/local/libexec /usr/bin/hello", 30000);
+		report("Box64 runs when its interpreter path is hidden by bwrap", hiddenInterpreter.code === 0 && /Hello, world!/.test(hiddenInterpreter.out),
+			`exit ${hiddenInterpreter.code}; ${hiddenInterpreter.out.slice(-1000)}`);
+		if (hiddenInterpreter.code !== 0) throw new Error("Box64 failed in the bwrap mount namespace");
+
+		if (!binfmtOnly) {
+			const remote = await sh("flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo", 120000);
+			report("add Flathub for the temporary Sober profile", remote.code === 0, `exit ${remote.code}; ${remote.out.slice(-1000)}`);
+			const install = await sh(`dbus-run-session -- sh -c 'export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"; exec flatpak install --user --noninteractive --arch=x86_64 flathub org.vinegarhq.Sober'`, 900000);
+			report("install Sober Flatpak", install.code === 0, `exit ${install.code}; ${install.out.slice(-1500)}`);
+			if (install.code === 0) {
+				const box64 = await sh(`/usr/local/libexec/kw-binfmt --kw-install "$(flatpak info --show-location --user org.vinegarhq.Sober)/files/bin/sober"`, 300000);
+				report("install Box64 for Sober", box64.code === 0, `exit ${box64.code}; ${box64.out.slice(-1200)}`);
+				const override = await sh("flatpak override --user --filesystem=/usr/lib/kw:ro --filesystem=/usr/share/vulkan/icd.d:ro --env=VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/kw_icd.json org.vinegarhq.Sober", 30000);
+				report("expose the guest Vulkan ICD to the Sober sandbox", override.code === 0, `exit ${override.code}; ${override.out}`);
+				const sandbox = await sh(`PATH=/usr/sbin:/sbin:$PATH dbus-run-session -- flatpak run --user --arch=x86_64 --env=PATH=/usr/sbin:/sbin:/usr/bin:/bin:/app/bin --command=sh org.vinegarhq.Sober -c 'printf "VK_ICD_FILENAMES=%s\\\\n" "$VK_ICD_FILENAMES"; for f in /usr/share/vulkan/icd.d/kw_icd.json /usr/lib/kw/libvulkan_kw.so; do if test -r "$f"; then echo "visible: $f"; else echo "missing: $f"; fi; done; command -v vulkaninfo || true; ldconfig -p 2>/dev/null | grep -i vulkan || true'`, 60000);
+				const seesManifest = /visible: \/usr\/share\/vulkan\/icd\.d\/kw_icd\.json/.test(sandbox.out);
+				const seesIcd = /visible: \/usr\/lib\/kw\/libvulkan_kw\.so/.test(sandbox.out);
+				report("Sober Flatpak sees the guest Vulkan manifest and ICD", sandbox.code === 0 && seesManifest && seesIcd,
+					`exit ${sandbox.code}; ${sandbox.out.slice(-1800)}`);
+
+				const start = await sh("nohup wland env PATH=/usr/sbin:/sbin:$PATH dbus-run-session -- flatpak run --user --arch=x86_64 --env=PATH=/usr/sbin:/sbin:/usr/bin:/bin:/app/bin org.vinegarhq.Sober >/tmp/kw-sober.log 2>&1 </dev/null & echo $!", 30000);
+				say(`Sober start (exit ${start.code}): ${start.out}`);
+				const window = await waitFor(`KW.wayland.windows().some((w) => /sober|vinegar/i.test(w.title + " " + w.appId)) && 1`, 180000, 500);
+				const vkState = JSON.parse(await evaluate("JSON.stringify(KW.vm.vk.status)"));
+				const launchLog = await sh("tail -60 /tmp/kw-sober.log 2>/dev/null; find ~/.var/app/org.vinegarhq.Sober/data/sober/sober_logs -type f -maxdepth 1 -print -exec tail -30 {} \\; 2>/dev/null", 30000);
+				report("Sober starts with the guest Vulkan renderer", !!window && vkState.state === "ready",
+					`window ${!!window}; status ${JSON.stringify(vkState)}; ${launchLog.out.slice(-2200)}`);
+			}
 		}
 	}
 	if (reloaded) {

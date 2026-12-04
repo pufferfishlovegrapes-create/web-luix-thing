@@ -866,6 +866,12 @@ pub const Cpu = extern struct {
         return hostLoad(u32, try self.execHost(va));
     }
 
+    /// Fetch one executable byte; x86 instructions may be unaligned or
+    /// straddle a page, so the decoder validates each byte independently.
+    pub inline fn fetchByte(self: *Cpu, va: u64) core.Error!u8 {
+        return hostLoad(u8, try self.execHost(va));
+    }
+
     /// For an atomic load (a load-exclusive when CPUs share the memory):
     /// read permission, in-page.
     pub inline fn readPtr(self: *Cpu, comptime T: type, va: u64) core.Error!*allowzero align(1) T {
@@ -965,7 +971,6 @@ pub const Cpu = extern struct {
         comptime std.debug.assert(@sizeOf(T) == @sizeOf(Slot) and @alignOf(T) <= @alignOf(Slot));
         return @ptrCast(&self.priv.ops);
     }
-
 };
 
 comptime {

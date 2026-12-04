@@ -141,12 +141,11 @@ ls /lib/ld-musl-* >/dev/null 2>&1 && libc=-musl
 awk '$2 == "00000000" { f = 1 } END { exit !f }' /proc/net/route 2>/dev/null ||
 	die "not installed yet, and installing it needs a network (this machine has none)"
 
-# The page's mirror: where the page routes mirror.unkernel.dev (the name then
-# resolves into 198.51.100.0/24; web/src/config.ts DEFAULT_ROUTES), plain
-# HTTP to it is answered by the page's own fetch() and never crosses the
-# network, so the files below that it has (glibc arm64 builds) come from it
-# first, then from their upstreams. Nowhere else: nothing here is checked
-# against a checksum, and plain HTTP would cross the network.
+# An optional fetchRoutes mirror: when mirror.unkernel.dev resolves into
+# 198.51.100.0/24, plain HTTP is answered by the page's fetch() and never
+# crosses the network. The files below it (glibc arm64 builds) come from it
+# first, then from their upstreams. Nothing here is checked against a
+# checksum, and plain HTTP would cross the network otherwise.
 M=
 case $(getent hosts mirror.unkernel.dev 2>/dev/null | sed -n '1s/[[:space:]].*//p') in
 198.51.100.*) [ "$plat$libc" = arm64 ] && M=http://mirror.unkernel.dev ;;

@@ -176,6 +176,17 @@ pub fn build(b: *std.Build) void {
             .imports = &.{ .{ .name = "kw_h", .module = kw_h_native }, .{ .name = "kwemu_options", .module = kw_opts_mod } },
         }),
     });
+    const unit_x64 = b.addTest(.{
+        .name = "x64-unit",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/tests_x64.zig"),
+            .target = native,
+            .optimize = .ReleaseSafe,
+            .imports = &.{ .{ .name = "kw_h", .module = kw_h_native }, .{ .name = "kwemu_options", .module = kw_opts_mod } },
+        }),
+    });
+    const test_x64_step = b.step("test-x64", "Run the x86-64 reference-interpreter unit tests");
+    test_x64_step.dependOn(&b.addRunArtifact(unit_x64).step);
     // The A64 unit tests that run code (the tier's and the JIT's) again as
     // wasm64 with the JIT tier, against an eager JS JIT host
     // (test/kwemu-unit-wasm.mjs): every block compiles on its first entry.
@@ -240,8 +251,9 @@ pub fn build(b: *std.Build) void {
     unit_a64_wasm_chain.addArgs(&.{ "--name", "a64-chain" });
     unit_a64_wasm_chain.setEnvironmentVariable("KWEMU_JIT_CHAIN", "1");
     unit_a64_wasm_chain.has_side_effects = true;
-    const test_step = b.step("test", "Run the A64 unit tests (native, and wasm64 with the JIT) and the A64 guests (native, wasm64, wasm64 with the JIT) against qemu-aarch64");
+    const test_step = b.step("test", "Run the A64 and x86-64 unit tests and the A64 guests against qemu-aarch64");
     test_step.dependOn(&b.addRunArtifact(unit_a64).step);
+    test_step.dependOn(&b.addRunArtifact(unit_x64).step);
     test_step.dependOn(&unit_a64_wasm_run.step);
     test_step.dependOn(&unit_a64_wasm_nosimd.step);
     test_step.dependOn(&unit_a64_wasm_nofma.step);

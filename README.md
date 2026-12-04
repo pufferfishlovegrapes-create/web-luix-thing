@@ -189,6 +189,28 @@ sudo apt-get install -y foot fonts-dejavu-core
 wland foot
 ```
 
+On Debian, choose **Games → Sober** to install and launch
+[Sober](https://flathub.org/apps/org.vinegarhq.Sober). The launcher installs
+Flatpak for the guest user and explicitly selects Sober's x86-64 Flatpak;
+then installs Box64 in Debian before starting Sober inside Flatpak's sandbox.
+The guest's existing binfmt path uses Box64 to translate it. This is not an x86-64
+guest: Sober is x86-64-only, its maintainers ended ARM development in
+September 2026, and this compatibility path is unsupported and experimental.
+Sober's documented requirements include SSE4.1/SSE4.2 and a Vulkan-capable
+GPU, with a possible OpenGL fallback. Its troubleshooting guide says virtual
+machines are unsupported without GPU passthrough; this browser guest has a
+virtual GPU, so it is outside Sober's supported setup. The Flatpak install
+fetches its app and runtime, then Sober separately downloads the Roblox
+Android app on first run. Both use the guest's network through Wisp. See Sober's
+[FAQ](https://vinegarhq.org/Sober/FAQ/) and
+[troubleshooting guide](https://vinegarhq.org/Sober/Troubleshooting.html)
+for current requirements and diagnostics. Linux and Sober still run in your
+browser; the guest's internet traffic goes through the Wisp proxy.
+
+The browser launcher is focused on Sober and the page's system tools, and its
+distro selector offers Debian only. The CLI and SDK retain Alpine and the
+general-purpose guest support.
+
 Browsers can't open raw TCP sockets, so the page reaches the internet
 through a Wisp proxy, unless `?wisp=` names
 another. A guest's TCP connections go through it, and the proxy sees their
@@ -428,8 +450,8 @@ const net = fetchRoutes(wispBackend("wss://wisp.example/"), {
 
 `fetchRoutes(inner, routes)` answers the guest's plain-HTTP requests to the
 named hosts with the host's `fetch()` and passes everything else to `inner`
-(`undefined`: nothing else). The page uses it to fetch Debian packages from
-a CORS mirror instead of through its Wisp proxy.
+(`undefined`: nothing else). This page does not install fetch routes; ordinary
+guest internet traffic goes through Wisp, with tailnet traffic using Tailscale.
 
 ### Join a tailnet
 

@@ -116,6 +116,7 @@ Networking (a user-mode NAT of TCP and UDP over host sockets) is on by
 default: --no-net disables it, --net-mtu N sets the MTU handed out by DHCP.
 The guest is 10.0.2.15, gateway 10.0.2.2 (= host 127.0.0.1), DNS 10.0.2.3.
 --net-wisp URL sends the guest's TCP and UDP through a Wisp server instead.
+The CLI sends the endpoint's origin in the WebSocket handshake.
 --tailscale (or any --tailscale-* option) also joins a tailnet: the guest
 reaches its peers' 100.x addresses through a Tailscale node relayed over
 DERP, and they reach the guest, which gets the address on a tailscale0
@@ -508,6 +509,20 @@ const log = (m: string) => process.stderr.write(m + "\n");
 const wisp = opt("net-wisp");
 const mtu = opt("net-mtu");
 const useNet = !flag("no-net");
+const wispHeaders = !useNet || !wisp ? undefined : (() => {
+	let endpoint: URL;
+	try {
+		endpoint = new URL(wisp);
+	} catch {
+		process.stderr.write("[host] --net-wisp: expected a valid ws:// or wss:// URL\n");
+		process.exit(1);
+	}
+	if (endpoint.protocol !== "ws:" && endpoint.protocol !== "wss:") {
+		process.stderr.write("[host] --net-wisp: expected a ws:// or wss:// URL\n");
+		process.exit(1);
+	}
+	return { Origin: `${endpoint.protocol === "wss:" ? "https:" : "http:"}//${endpoint.host}` };
+})();
 // --tailscale*: the network is a spec with `tailscale` (in both modes), its state kept in a file.
 // Only a flag turns it on; TS_AUTHKEY in the environment is then a source for the key, never a switch.
 const tsStatePath = opt("tailscale-state");
@@ -526,10 +541,10 @@ const onTailscale = (e: TailscaleEvent) => {
 };
 // With --worker (or --tailscale-*) the network is a spec.
 const netSpec: NetSpec | undefined = useNet && (worker || tailscale)
-	? { kind: "net", backend: wisp ? { kind: "wisp", servers: wisp } : { kind: "direct" }, hostLoopback: !wisp, mtu: mtu ? Number(mtu) : undefined, tailscale }
+	? { kind: "net", backend: wisp ? { kind: "wisp", servers: wisp, ...(wispHeaders ? { headers: wispHeaders } : {}) } : { kind: "direct" }, hostLoopback: !wisp, mtu: mtu ? Number(mtu) : undefined, tailscale }
 	: undefined;
 const net = !useNet || netSpec ? undefined : new NetStack({
-	backend: wisp ? wispBackend(wisp, { log }) : directBackend(),
+	backend: wisp ? wispBackend(wisp, { ...(wispHeaders ? { headers: wispHeaders } : {}), log }) : directBackend(),
 	hostLoopback: !wisp, mtu: mtu ? Number(mtu) : undefined, log,
 });
 

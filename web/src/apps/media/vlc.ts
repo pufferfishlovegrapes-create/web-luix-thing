@@ -48,7 +48,7 @@ import type { TerminalApp } from "../types.ts";
 const UBUNTU = "http://ports.ubuntu.com/ubuntu-ports";
 /** The daily builds' PPA, below Launchpad's host and the mirror's /ppa. */
 const PPA = "videolan/master-daily/ubuntu";
-/** The page's mirror (config.ts DEFAULT_ROUTES), and its copy of UBUNTU. */
+/** A fetchRoutes mirror, and its copy of UBUNTU. */
 const MIRROR = "mirror.unkernel.dev";
 const UBUNTU_MIRROR = "/ports/ubuntu-ports";
 /** The library list's version: root/.got/libs in the guest. */
