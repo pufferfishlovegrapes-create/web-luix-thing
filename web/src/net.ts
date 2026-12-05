@@ -21,7 +21,12 @@ function wispUrl(u: string): string {
  * same-origin service. A page served elsewhere can override it with
  * ?wisp=.
  */
-export const DEFAULT_WISP_SERVERS: readonly string[] = Object.freeze(__KW_WISP__.length ? __KW_WISP__.map(wispUrl) : PROJECT_WISP_SERVERS);
+const configuredWispServers = __KW_WISP__.length
+	? __KW_WISP__
+	: PROJECT_WISP_SERVERS;
+
+export const DEFAULT_WISP_SERVERS: readonly string[] =
+	Object.freeze(configuredWispServers.map(wispUrl));
 
 /** Guest-visible host name to base URL; null or empty: none. */
 type Routes = Record<string, string> | null;
