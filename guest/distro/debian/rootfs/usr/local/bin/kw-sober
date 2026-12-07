@@ -1,0 +1,87 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Pooya Parsa <pooya@pi0.io>
+# Install and run Sober with an ARM64 /usr in its x86_64 Flatpak sandbox.
+#
+# Flatpak's --usr-path=/usr keeps the guest's native tools at /usr and
+# relocates the x86_64 runtime to /run/parent/usr. This prevents the guest's
+# binfmt handler from resolving its /bin/sh to the runtime's x86_64 shell.
+# Flatpak also skips ld.so.cache generation for a custom /usr, avoiding the
+# runtime's static x86_64 ldconfig (which Box64 0.4.3 cannot execute).
+set -eu
+
+APP=org.vinegarhq.Sober
+NATIVE_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/lib:/lib
+BOX64_LIBRARY_PATH=/run/parent/usr/lib/x86_64-linux-gnu:/run/parent/usr/lib:/run/parent/usr/lib64:/app/lib/x86_64-linux-gnu:/app/lib
+
+fail() {
+	printf 'kw-sober: %s\n' "$*" >&2
+	exit 1
+}
+
+need_command() {
+	command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
+}
+
+# Flatpak's parental-controls check expects a system bus. The guest has no
+# system bus, so expose this temporary session bus as its system bus too.
+with_session_bus() {
+	dbus-run-session -- sh -c '
+		[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || {
+			echo "kw-sober: dbus-run-session did not provide a session bus" >&2
+			exit 1
+		}
+		export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+		exec "$@"
+	' kw-sober "$@"
+}
+
+installed_app_location() {
+	flatpak info --show-location --user "$APP" 2>/dev/null ||
+		fail "$APP is not installed; run: kw-sober install"
+}
+
+install_sober() {
+	need_command flatpak
+	need_command dbus-run-session
+	flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+	with_session_bus flatpak install --user --noninteractive --arch=x86_64 flathub "$APP"
+	printf 'kw-sober: Sober installed. Run "kw-sober run" to launch it.\n'
+}
+
+run_sober() {
+	need_command flatpak
+	need_command dbus-run-session
+	need_command grep
+
+	flatpak run --help 2>&1 | grep -q -- '--usr-path' ||
+		fail "Flatpak is too old; --usr-path support (Flatpak 1.12+) is required"
+
+	location=$(installed_app_location)
+	binary="$location/files/bin/sober"
+	[ -x "$binary" ] || fail "Sober executable not found: $binary"
+
+	# Install the pinned native Box64 package and the app's x86_64 runtime
+	# dependencies before entering the Flatpak namespace.
+	/usr/local/libexec/kw-binfmt --kw-install "$binary"
+
+	with_session_bus flatpak run --user --arch=x86_64 \
+		--usr-path=/usr \
+		--env="LD_LIBRARY_PATH=$NATIVE_LIBRARY_PATH" \
+		--env="BOX64_LD_LIBRARY_PATH=$BOX64_LIBRARY_PATH" \
+		"$APP"
+}
+
+case "${1:-run}" in
+	install)
+		[ "$#" -eq 1 ] || fail "usage: kw-sober install"
+		install_sober
+		;;
+	run)
+		[ "$#" -eq 1 ] || fail "usage: kw-sober run"
+		run_sober
+		;;
+	*)
+		fail "usage: kw-sober [install|run]"
+		;;
+esac
