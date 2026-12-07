@@ -205,6 +205,7 @@ printf '127.0.0.1\tlocalhost\n127.0.1.1\tunkernel\n::1\tlocalhost ip6-localhost 
 [ -L "$stage/sbin" ] && [ ! -e "$stage/usr/sbin/init" ] && [ ! -L "$stage/usr/sbin/init" ] ||
 	{ echo "debian: expected /sbin -> usr/sbin and no /usr/sbin/init" >&2; exit 1; }
 install_tree "$here/rootfs" "$stage"
+chmod 755 "$stage/usr/local/bin/kw-sober"
 chmod 440 "$stage/etc/sudoers.d/kw-user"
 install_common "$stage"
 # wland's relay (pins.sh), for the kw layer's /usr/lib/kw/bin/wland: Wayland
