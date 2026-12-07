@@ -41,6 +41,8 @@
 #   /usr/local/libexec/kw-binfmt  binfmt_misc's interpreter for x86_64 and
 #                             i386 binaries (box64), which kw-init
 #                             registers; installs box64 on first use
+#   /usr/local/bin/kw-sober   installs and launches the x86_64 Sober Flatpak
+#                             using the guest's native /usr and Box64 paths
 #   /usr/lib/kw/wlandr        wland's relay, a release binary pinned in
 #                             pins.sh, which the kw layer's bin/wland starts
 #                             (Wayland apps as windows in the page)
