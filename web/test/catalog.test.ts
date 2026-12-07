@@ -12,6 +12,7 @@ const soberHelper = await readFile(
 	new URL("../../guest/distro/debian/rootfs/usr/local/bin/kw-sober", import.meta.url),
 	"utf8",
 );
+const debianBuild = await readFile(new URL("../../guest/distro/debian/build.sh", import.meta.url), "utf8");
 
 test("the browser Games group exposes Sober only", () => {
 	assert.deepEqual(games.apps.map((app) => app.id), ["sober"]);
@@ -37,6 +38,7 @@ test("the Debian guest helper installs Box64 and runs Flatpak with native /usr",
 	assert.match(soberHelper, /BOX64_LD_LIBRARY_PATH=\$BOX64_LIBRARY_PATH/);
 	assert.match(soberHelper, /run\/parent\/usr/);
 	assert.match(soberHelper, /dbus-run-session/);
+	assert.match(debianBuild, /chmod 755 "\$stage\/usr\/local\/bin\/kw-sober"/);
 });
 
 test("the browser sends guest networking through Wisp without fetch routes", () => {
