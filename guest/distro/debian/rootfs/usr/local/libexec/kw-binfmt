@@ -7,8 +7,8 @@
 # calls the arm64 builds of the libraries it wraps (libc, libm, GL, ...).
 # The first time, as root with a network, it adds the Debian architecture
 # (amd64, and i386 for an i386 binary), fetches the package lists (the
-# image has arm64's only) and installs box64, whose dependencies are the
-# amd64 libc6, libgcc-s1 and libstdc++6; for i386 also those three
+# image has arm64's only), installs the pinned Box64 0.4.3 arm64 package,
+# and installs its amd64 runtime libraries; for i386 also those three
 # libraries for i386. More libraries: apt-get install NAME:amd64 (:i386).
 # One install at a time, because apt locks its database. Another user than
 # root installs through `sudo -n` (kw-binfmt --kw-install BINARY: only the
@@ -23,14 +23,31 @@ PATH=/usr/sbin:/usr/bin
 install=
 [ "$1" = --kw-install ] && { install=1; shift; }
 emu=/usr/bin/box64
+box64_version=0.4.3-3+dfsg-1
+box64_deb=/var/cache/apt/archives/box64_${box64_version}_arm64.deb
+box64_url=https://deb.debian.org/debian/pool/main/b/box64/box64_${box64_version}_arm64.deb
+box64_sha256=136cf47a54345d180cdcdb61ac320717d50047d6c0d13ca5e3f6335cd7e1bdbf
 case $(od -An -tx1 -j18 -N1 "$1" 2>/dev/null) in
-*3e) arch=x86_64 debs=amd64 lib=/usr/lib/x86_64-linux-gnu pkgs=box64 ;;
+*3e) arch=x86_64 debs=amd64 lib=/usr/lib/x86_64-linux-gnu pkgs="libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64" ;;
 *03) arch=i386 debs="amd64 i386" lib=/usr/lib/i386-linux-gnu
-	pkgs="box64 libc6:i386 libgcc-s1:i386 libstdc++6:i386" ;;
+	pkgs="libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64 libc6:i386 libgcc-s1:i386 libstdc++6:i386" ;;
 *) echo "$1: cannot tell the architecture" >&2; exit 126 ;;
 esac
-need() { [ ! -x $emu ] || [ ! -e $lib/libstdc++.so.6 ]; }
-add() { apt-get install -y -q --no-install-recommends $pkgs; }
+need() {
+	[ ! -x "$emu" ] ||
+	[ "$(dpkg-query -W -f='${Version}' box64 2>/dev/null)" != "$box64_version" ] ||
+	[ ! -e "$lib/libstdc++.so.6" ]
+}
+add() {
+	mkdir -p /var/cache/apt/archives
+	if [ ! -f "$box64_deb" ] || ! echo "$box64_sha256  $box64_deb" | sha256sum -c - >/dev/null 2>&1; then
+		rm -f "$box64_deb" "$box64_deb.tmp"
+		curl -fL --retry 2 -o "$box64_deb.tmp" "$box64_url" || return 1
+		echo "$box64_sha256  $box64_deb.tmp" | sha256sum -c - >/dev/null || { rm -f "$box64_deb.tmp"; return 1; }
+		mv "$box64_deb.tmp" "$box64_deb"
+	fi
+	apt-get install -y -q --no-install-recommends "$box64_deb" $pkgs
+}
 if need && [ "$(id -u)" != 0 ]; then
 	sudo -n true 2>/dev/null && sudo -n /usr/local/libexec/kw-binfmt --kw-install "$1"
 elif need && awk '$2 == "00000000" { f = 1 } END { exit !f }' /proc/net/route 2>/dev/null; then
