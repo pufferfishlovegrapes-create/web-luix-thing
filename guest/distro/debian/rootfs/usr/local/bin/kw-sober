@@ -65,11 +65,22 @@ run_sober() {
 	# dependencies before entering the Flatpak namespace.
 	/usr/local/libexec/kw-binfmt --kw-install "$binary"
 
-	with_session_bus flatpak run --user --arch=x86_64 \
-		--usr-path=/usr \
-		--env="LD_LIBRARY_PATH=$NATIVE_LIBRARY_PATH" \
-		--env="BOX64_LD_LIBRARY_PATH=$BOX64_LIBRARY_PATH" \
-		"$APP"
+	# Use the exact same custom /usr configuration for a native preflight.
+	# If Flatpak does not honour --usr-path, it may try to generate the
+	# runtime's x86_64 ld.so.cache (which requires running its ldconfig).
+	# Refuse to launch Sober unless a harmless native ARM64 command succeeds.
+	flatpak_run() {
+		with_session_bus flatpak run --user --arch=x86_64 \
+			--usr-path=/usr \
+			--env="LD_LIBRARY_PATH=$NATIVE_LIBRARY_PATH" \
+			--env="BOX64_LD_LIBRARY_PATH=$BOX64_LIBRARY_PATH" \
+			"$@"
+	}
+
+	flatpak_run --command=/usr/bin/true "$APP" ||
+		fail "Flatpak custom-/usr preflight failed; see the error above. Sober was not launched."
+
+	flatpak_run "$APP"
 }
 
 case "${1:-run}" in
