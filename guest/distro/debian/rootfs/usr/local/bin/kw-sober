@@ -12,7 +12,7 @@ set -eu
 
 APP=org.vinegarhq.Sober
 NATIVE_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/lib/aarch64-linux-gnu:/usr/lib:/lib
-BOX64_LIBRARY_PATH=/run/parent/usr/lib/x86_64-linux-gnu:/run/parent/usr/lib:/run/parent/usr/lib64:/app/lib/x86_64-linux-gnu:/app/lib
+BOX64_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:/run/parent/usr/lib/x86_64-linux-gnu:/run/parent/usr/lib:/run/parent/usr/lib64:/app/lib/x86_64-linux-gnu:/app/lib
 
 fail() {
 	printf 'kw-sober: %s\n' "$*" >&2
